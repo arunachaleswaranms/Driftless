@@ -1,10 +1,34 @@
 # Phase 3 Local Sync Qualification
 
 3A, 3B, 3C — IMPLEMENTED / REVIEW PASS (user-approved independent reviews).
-3D — QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING.
+3D — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS.
+Phase 3 implementation — COMPLETE.
 Phase 3 exit gate — PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
 Phase 3 software qualification — PASS. Phase 3 physical/network qualification — PASS.
+Phase 3 milestone PR — APPROVED. Phase 3 merge — PENDING.
 Phase 2 direct-path physical gate — PASSED. Public relay T3/T4 remain GAP / DEFERRED.
+
+## Independent final review approval
+
+The user confirmed **PASS — PHASE 3 PHYSICAL QUALIFICATION APPROVED** for
+evidence commit `96af2f651e923f359ac7c38b236a590f74bb2ba2`. The independent
+review examined committed source history, the frozen thresholds, the qualification
+documents and the sanitized machine-readable evidence. The physical findings
+remain tied to application revision `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
+The milestone PR is approved to open. Independent milestone PR review and merge
+remain pending.
+
+The reviewed [recovery hardening](#post-qualification-recovery-hardening-implementation)
+adds a five-second grace for transient WebRTC disconnects and immediate handling
+of terminal failures. Mutual authenticated `RTC_ESTABLISHED` reports reset the
+consecutive unestablished-negotiation budget, with idempotent acknowledgements and
+a bounded negotiation-ID history. Signaling uses a five-second WebSocket heartbeat
+and an extended finite mobile resume schedule with the existing authentication and
+live-socket takeover protection. A signaling-only reconnect preserves healthy
+Local Sync. Peer replacement requires fresh Ready and a fresh baseline, with
+fixed-token diagnostics for recovery.
+
+## Historical qualification setup
 
 The initial qualification started from a clean local and origin revision
 `03a19b0e22a13a37f6c4dba20aa7ba187ca134a0` (`feat: add heartbeat and drift correction`).
@@ -15,8 +39,8 @@ Thresholds and tooling were committed/pushed before gate measurement. No product
 test or tooling source changed during collection. The commit
 containing the thresholds and tools is the code candidate; a later documentation-only
 commit records its SHA and results, and is not the tested application revision.
-No product behavior changes are planned. Any fix requires a new committed SHA,
-full regression and requalification of the affected matrix. No PR or merge in 3D.
+Any product fix requires a new committed SHA, full regression and requalification
+of the affected matrix. Milestone PR approval follows the independent final review.
 
 ## Final USB cellular requalification — 2026-11-29
 
@@ -53,18 +77,18 @@ The qualifying playback window recorded zero additional media errors.
 | Q10 | PASS | Drift and steady-state checks are recorded below. |
 | Q11 | PASS | −350 ms converged in 10.846 s and stayed within 150 ms from 11.013 s. Guest reached 1.05× and returned to 1× by 13.038 s. |
 | Q12 | PASS | +350 ms converged in 0.287 s and stayed within 150 ms. Guest stayed at 1×. |
-| Q13 | PASS | Both offsets produced a local hard seek. −1.5 s reached 250 ms in 0.652 s and remained within it from 2.319 s. +1.5 s reached 250 ms in 0.828 s and remained within it from 2.181 s. The guest first reached the threshold at 1× in each direction. |
+| Q13 | PASS | Both offsets produced a local hard seek. −1.5 s reached 250 ms in 0.652 s and remained within it from 2.319 s. +1.5 s reached 250 ms in 0.828 s and remained within it from 2.181 s. Both first reached the threshold at 1×. The guest made subsequent fine-rate adjustments and settled at 1×. |
 | Q14 | PASS | +500 ms converged to within 150 ms in 0.190 s. Both players stayed paused. |
 | Q15 | PASS | The physical sampler and read-only connection observations are recorded below. |
 | Q16 | PASS | Independent object-URL playback with transfer, peer protocol, request and storage counters in the summary. |
 | Q17 | PASS | The same authenticated membership recovered a usable fresh peer 2.944 s after validated cellular restoration. Both pages kept the same navigation. |
-| Q18 | PASS | Both participants explicitly re-readied and stayed paused until host Play. The first heartbeat was PAUSE revision 1, SYNC sequence 1, null offset and RTT. |
+| Q18 | PASS | Both participants explicitly re-readied and stayed paused until host Play. The first heartbeat was PAUSE revision 1, SYNC sequence 1, with null offset and RTT. Post-recovery playback aligned within about 295 ms of Play. |
 | Q19 | NOT APPLICABLE | Optional signaling-only physical scenario outside this execution. |
 | Q20 | PASS | On both devices, checked application storage, URL query and hash, and browser error counters. |
 
 Both players played continuously for 1,800.014 s. The sampler recorded 1,800
-valid observations, zero rejections and one missing slot against its 1,801-slot
-denominator (99.944% coverage). Absolute p50/p95/p99/max drift was
+valid observations, zero rejections, zero exclusions and one missing slot against
+its 1,801-slot denominator (99.944475% coverage). Absolute p50/p95/p99/max drift was
 43.640 / 47.646 / 48.963 / 53.532 ms. Counts above 250/500/750 ms were 0/0/0.
 The maximum consecutive count above 500 ms was zero. Both peers reported zero
 transient disconnect recoveries, lost sessions and fresh peer replacements.
@@ -98,7 +122,7 @@ zero retries. Both registry audits reported 9 moderate development findings
 through minimatch and zero high or critical findings. Both production-only
 audits reported zero vulnerabilities.
 
-Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 software qualification — **PASS**.
+At the evidence handoff, independent final review was pending. Phase 3 software qualification — **PASS**.
 Phase 3 physical/network qualification — **PASS**.
 Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
 

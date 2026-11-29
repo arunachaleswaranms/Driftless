@@ -6,7 +6,7 @@ Driftless is an experimental, private, peer-to-peer application for synchronized
 >
 > The tested direct physical path passed G1–G5 on 2026-11-29. Public forced-relay T3/T4 remain GAP / DEFERRED. See [Phase 2 qualification](docs/PHASE2_QUALIFICATION.md).
 >
-> **Phase 3 — Local Sync Mode.** 3A, 3B and 3C are IMPLEMENTED / REVIEW PASS. 3D is **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**. See the [physical qualification record](docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29).
+> **Phase 3 — Local Sync Mode.** 3A, 3B and 3C are IMPLEMENTED / REVIEW PASS. 3D is **QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS**. Implementation is **COMPLETE**, and the exit gate **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**. The milestone PR is approved to open and merge is pending. [Qualification and approval record](docs/PHASE3_QUALIFICATION.md#independent-final-review-approval)
 
 Phase 2 provides private two-person rooms, signaling, WebRTC negotiation and a data-channel handshake, authenticated signaling resume, bounded fresh-peer recovery, safe connection diagnostics, runtime ICE configuration, and short-lived TURN credential issuance. Its automated browser evidence uses two contexts on one development machine; it does not qualify Internet connectivity or public TURN operation.
 
@@ -31,7 +31,7 @@ Each participant selects a local copy of the same video. Local Sync exchanges me
 
 **Implemented through Phase 3C:** independent local selection, bounded full-file identity, session-scoped identity exchange, match/mismatch, explicit readiness, host Play/Pause/Seek, and authoritative revisions. Both-ready establishes a paused host-position baseline; host heartbeats report authority and clock estimates for automatic guest drift correction.
 
-**Phase 3D:** QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING. Chat and reactions remain future work.
+**Phase 3D** — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS. Chat and reactions remain future work.
 
 ### Mode B - Progressive Watch
 

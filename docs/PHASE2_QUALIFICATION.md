@@ -8,6 +8,12 @@ Phase 2 software implementation merged at `2dd7dea8798bcfc742c8902e853cef69c053e
 (PR #4). The historical 2026-10-31 USB cellular G5 FAIL at `778de3a839d468527ad4789ebdc24fda42b06453`
 remains recorded below.
 
+The independent final review of evidence commit
+`96af2f651e923f359ac7c38b236a590f74bb2ba2` accepted G1–G5 and
+`DEFERRED-PHYSICAL-002` on the tested direct path at
+`dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. T1/T2 retain their software PASS.
+[Independent final review record](PHASE3_QUALIFICATION.md#independent-final-review-approval)
+
 ## Direct cellular recovery re-evaluation — 2026-11-29
 
 Frozen candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. Mac Chrome on Wi-Fi and OnePlus Chrome

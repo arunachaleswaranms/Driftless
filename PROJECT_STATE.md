@@ -44,7 +44,15 @@ Phase 2 — Internet P2P Foundation: **MERGED / COMPLETE**.
 
 The 2026-11-29 attempt at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` passed G1–G5 on the tested direct path. The 2026-10-31 G5 failure remains recorded in [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md). T1/T2 are software PASS and public forced-relay T3/T4 remain GAP / DEFERRED.
 
-Phase 3 — Local Sync Mode. Phase 3A — **IMPLEMENTED / REVIEW PASS**. Phase 3B — **IMPLEMENTED / REVIEW PASS**. Phase 3C — **IMPLEMENTED / REVIEW PASS**. Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 software qualification — **PASS**. Phase 3 physical/network qualification — **PASS**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
+Phase 3 — Local Sync Mode.
+
+- Phase 3A, 3B and 3C — **IMPLEMENTED / REVIEW PASS**
+- Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS**
+- Phase 3 implementation — **COMPLETE**
+- Phase 3 software and physical/network qualification — **PASS**
+- Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**
+- Phase 3 milestone PR — **APPROVED**. Phase 3 merge — **PENDING**
+- Phase 4 — **NOT STARTED**
 
 ### Implementation and qualification policy
 
@@ -430,7 +438,7 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Remaining Work
 
-- Phase 3D — Qualification & Closure: **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. See the [2026-11-29 USB cellular evidence](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+- Phase 3 milestone PR review and merge are pending. The independent qualification review passed on the [2026-11-29 USB cellular evidence](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
 - Media transfer and Progressive Watch production implementation remain not started.
 
 ## Evidence Classification Policy
@@ -787,8 +795,17 @@ physical evidence is in
 [Phase 3 qualification](docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29)
 and the [sanitized summary](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
 
-- Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**
+- Phase 3D evidence handoff — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**
 - Phase 3 software qualification — **PASS**
 - Phase 3 physical/network qualification — **PASS**
 - Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**
 - Phase 2 — G1–G5 PASS over the tested direct path. T1/T2 software PASS. T3/T4 GAP / DEFERRED.
+
+## Phase 3 independent final review approval
+
+The user confirmed **PASS — PHASE 3 PHYSICAL QUALIFICATION APPROVED** for final
+evidence commit `96af2f651e923f359ac7c38b236a590f74bb2ba2`. The review examined the
+source history, frozen thresholds, qualification documents and sanitized
+machine-readable evidence for candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
+The milestone PR is approved to open. The independent milestone PR review and
+merge remain pending. [Review record](docs/PHASE3_QUALIFICATION.md#independent-final-review-approval)

@@ -2,15 +2,20 @@
 
 ## Status and Purpose
 
-Phase 2 software implementation is **MERGED / COMPLETE / REVIEW PASS** at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Its implemented automated regression is separate from **DEFERRED / NOT CLOSED** physical/network qualification; the literal physical exit gate is **NOT PASSED**. Phase 3 is IN PROGRESS; Phase 3A implements identity/readiness and Phase 3B implements host command synchronization. The overall physical synchronization exit gate remains NOT PASSED. Later software milestones do not satisfy the deferred release-level qualification gates.
+Phase 2 software implementation is **MERGED / COMPLETE / REVIEW PASS** at
+`2dd7dea8798bcfc742c8902e853cef69c053eecd`. Its direct physical gate passed on
+the tested path. Public TURN T3/T4 remain deferred. Phase 3 implementation is
+**COMPLETE**. Software and physical/network qualification passed, and the
+independent final review approved opening the milestone PR. The Phase 3 exit gate
+passed at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
 
-At the latest recorded qualification revision, `3a5922200ab0a77a1dd55d9d911a79a492971874` (2026-10-04), regression passed with 234 protocol, 206 signaling, and 330 web Vitest tests; 120 supplemental Phase 0 Node tests; Playwright Chromium 50/50; and the installed-Chrome opt-in 100/100 (50 Chromium plus 50 Chrome), retries 0. Both audits reported 0 vulnerabilities. These recorded counts are software evidence; see [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md) for exact conditions.
+At the Phase 2 qualification revision `3a5922200ab0a77a1dd55d9d911a79a492971874` (2026-10-04), regression passed with 234 protocol, 206 signaling, and 330 web Vitest tests; 120 supplemental Phase 0 Node tests; Playwright Chromium 50/50; and the installed-Chrome opt-in 100/100 (50 Chromium plus 50 Chrome), retries 0. Both audits reported 0 vulnerabilities. These recorded counts are software evidence; see [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md) for exact conditions.
 
 This is the planned product verification strategy. The production web client in `apps/web/` has a Phase 1 automated baseline of Vitest unit/component tests and Playwright Chromium tests covering the application foundation, the local media player, and capability reporting: local file selection, reported metadata, playback, pause, seek, replacement, clear/reset, object URL lifecycle and resource release, application-shell smoke coverage, and capability detection. Capability tests check the detector against synthetic environments with APIs present, absent, or blocked, compare the report with the test browser's own globals, and confirm that detection causes no request, prompt, WebRTC connection, or storage change. These Chromium results are development-browser evidence only; they do not satisfy physical-device, broad-browser, real-network, or product-support gates. The Phase 1 exit gate was qualified against these tests at an exact revision; see [PHASE1_QUALIFICATION.md](PHASE1_QUALIFICATION.md). Phase 2A added Vitest suites for `packages/protocol` (envelope, version, field, sequence, payload, identifier, malformed-JSON, and prototype-pollution validation) and `services/signaling` (room store with an explicit clock and injected randomness, connection state machine, sequencing, rate and violation bounds, secret and identifier leakage, configuration, and a real server on an ephemeral loopback port with real WebSocket clients covering health, origin, path and query policy, room flows, disconnects, expiry, oversized and binary messages, flooding, and resource cleanup), plus smoke tests of each built package. They are Node and loopback evidence only: not browser, device, WebRTC, or real-network evidence. Phase 2B extended both suites with negotiation (byte-accurate UTF-8 bounds, negotiation IDs, SDP and candidate bounds, role and stale-negotiation rules, candidate limits, relay size, rate limits, and the absence of SDP or candidate text from logs and errors), added web Vitest suites for the signaling client, peer session, room controller, and room UI using deterministic fake WebSocket and `RTCPeerConnection` interfaces (sequences, parsing, fail-closed handling, the bounded candidate queue, channel validation, the handshake, stale callbacks across rooms and guests, cleanup, and no reconnect), and added Playwright tests in which two or three independent browser contexts use a real local signaling service through the preview server's same-origin proxy and real `RTCPeerConnection` and `RTCDataChannel` objects with no ICE server. Those cover the happy path with handshake traffic in both directions, a wrong invite, a third participant, guest and host departure, a fresh negotiation for a new guest, the invite controls, and narrow and desktop layout, while observing media calls, requests, sockets, CSP violations, storage, and console output. They are `AUTOMATED SAME-HOST DEVELOPMENT BROWSER EVIDENCE`: not real-network, NAT-traversal, TURN, device, or compatibility evidence, and they record no selected ICE path. Phase 2C added the evidence categories listed under [Implemented Phase 2C evidence](#implemented-phase-2c-evidence), and Phase 2D those under [Implemented Phase 2D evidence](#implemented-phase-2d-evidence). The rest of this plan is not yet implemented. Phase 0 has separate passing spike tests and controlled desktop browser evidence in [the result records](../spikes/phase0/), but those results do not satisfy physical-device or real-network gates. Each future product result must record application revision, browser/device versions, network conditions, media characteristics, and whether WebRTC used direct P2P or TURN relay.
 
 ## Implemented Phase 3 recovery-hardening automated evidence
 
-Software evidence for the recovery fixes motivated by the 2026-10-31 USB cellular attempt. Deterministic fakes (timers, sockets, peer connections) unless stated; same-host browser evidence is not real-network, mobile, or TURN evidence. Physical qualification remains pending: Q10/Q13/Q15/Q17 FAIL and Q18 GAP stand until a new frozen candidate is requalified.
+The recovery fixes were tested with deterministic timers, sockets and peer connections unless stated. The 2026-10-31 physical attempt retained Q10/Q13/Q15/Q17 FAIL and Q18 GAP. The later USB cellular run records the passing result for the new frozen candidate.
 
 - **Transient disconnected recovery (PeerSession, RoomController).** `disconnected` → 4.9 s → `connected`: same session, no failure, no new negotiation or signaling message, Ready, readiness IDs, and Local Sync state unchanged; one transient recovery counted.
 - **Persistent disconnected timeout.** Grace expiry fails exactly once as `connection_lost` with `disconnect_timeout`; `failed` during the grace fails at once and cancels the timer; repeated `disconnected` keeps one timer; channel close or error during the grace fails at once; owner close cancels it and a stale captured callback run by hand has no effect; then fresh recovery with Ready reset.
@@ -329,10 +334,23 @@ Software PASS; physical/network NOT CLOSED; Phase 3 exit gate NOT PASSED. See th
 Exact candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. The Mac used
 Wi-Fi and the OnePlus used validated cellular. ADB and Android Chrome CDP ran
 over USB. Both peers reported DIRECT. Q10 and Q15 passed with 1,800 valid
-observations and 99.944% coverage. Perturbation, network loss, fresh Ready and
+observations and 99.944475% coverage. Perturbation, network loss, fresh Ready and
 privacy outcomes are in the
 [sanitized evidence](evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
 
 Every mandatory physical criterion passed.
 Phase 3 physical/network qualification **PASS**. Exit gate **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
 Phase 2 G1–G5 PASS over the tested direct path. TURN T1/T2 PASS — software and T3/T4 GAP / DEFERRED.
+
+## Phase 3 milestone PR verification
+
+A fresh `npm ci`, `npm run check` and single-worker Chromium E2E run passed on
+`phase/3-local-sync` before the milestone PR. The workspace passed 1,146 tests
+(315 protocol, 109 sync engine, 222 signaling, 500 web). All 14 qualification-tool
+tests and 76 Chromium E2E tests passed, with zero failures, unexpected skips or retries.
+The recovery-hardening suites passed, including the 20-cycle controller and
+100-cycle store cases and the browser test for six fresh-peer recoveries.
+
+The full audit reported nine moderate development findings through ESLint and
+TypeScript-ESLint for minimatch `GHSA-g3hv-75wg-m249`. It reported zero high or
+critical findings. The production-only audit reported zero vulnerabilities.

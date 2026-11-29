@@ -8,7 +8,7 @@
 - Thresholds and compatibility claims must come from measurements.
 - Later phases may be replanned when an earlier feasibility gate fails.
 
-The current state is **Phase 0 — Architecture & Feasibility: SOFTWARE FEASIBILITY CLOSED / PASS**. **Phase 1 — Application Foundation: CLOSED / PASS** (exit gate PASS). **Phase 2 — Internet P2P Foundation: MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` — Phases 2A–2D implemented and review pass. **Direct cross-network gate PASS (G1–G5)**. Public forced-relay T3/T4 remain GAP / DEFERRED. **Phase 3 — Local Sync Mode.** 3A, 3B and 3C are IMPLEMENTED / REVIEW PASS. 3D is **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
+The current state is **Phase 0 — Architecture & Feasibility: SOFTWARE FEASIBILITY CLOSED / PASS**. **Phase 1 — Application Foundation: CLOSED / PASS** (exit gate PASS). **Phase 2 — Internet P2P Foundation: MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` — Phases 2A–2D implemented and review pass. **Direct cross-network gate PASS (G1–G5)**. Public forced-relay T3/T4 remain GAP / DEFERRED. **Phase 3 — Local Sync Mode.** Implementation is **COMPLETE**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**. The milestone PR is approved to open and merge is pending.
 
 - Spikes 0.1–0.7 completed their software-feasibility questions in controlled testing. Their individual results remain provisional where physical Android or external-network validation was deferred. Spike 0.6 passed independent re-review and was committed at `7bbb10f`.
 - Spike 0.7's first independent review returned `REQUEST CHANGES — DO NOT COMMIT` for host scheduling and stale closure documentation. The fixes and regressions passed final independent review: `PASS — SAFE TO COMMIT AND CLOSE PHASE 0 SOFTWARE FEASIBILITY`. The reviewed implementation was committed at `e1ea11b`, and [PR #1](https://github.com/arunachaleswaranms/Driftless/pull/1) merged into `main` at `17eea6a`.
@@ -86,7 +86,7 @@ The Phase 2 implementation milestone is complete. Its direct cross-network exit 
 
 ## Phase 3 — Local Sync Mode
 
-**Status — QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING.** Phase 3 starts from the Phase 2 merge. Its dated physical and software evidence is in [Phase 3 qualification](PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29).
+**Status — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS.** Phase 3 starts from the Phase 2 merge. Its approval and dated evidence are in [Phase 3 qualification](PHASE3_QUALIFICATION.md#independent-final-review-approval).
 
 Implementation sequencing introduced by Phase 3A (does not change the overall exit gate):
 
@@ -95,11 +95,11 @@ Implementation sequencing introduced by Phase 3A (does not change the overall ex
 | 3A | Media Identity & Readiness Foundation | IMPLEMENTED / REVIEW PASS |
 | 3B | Host-Authoritative Playback Controls | IMPLEMENTED / REVIEW PASS |
 | 3C | Heartbeat, Drift Detection & Correction | IMPLEMENTED / REVIEW PASS |
-| 3D | Qualification & Closure | QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING |
+| 3D | Qualification & Closure | QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS |
 
 3A implements bounded identity and explicit readiness. 3B adds host-authoritative Play/Pause/Seek and the paused baseline. 3C implements heartbeat, clock estimation and guest drift correction. 3D requalified the frozen recovery-hardening and development-dependency candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. Phase 3 software qualification **PASS**. Physical/network qualification **PASS**.
 
-The historical 2026-10-31 result and the 2026-11-29 requalification are recorded in [Phase 3 qualification](PHASE3_QUALIFICATION.md). Phase 2 passed G1–G5 over the tested direct path. Public forced-relay T3/T4 remain GAP / DEFERRED. Independent review of the new evidence precedes the Phase 3 milestone PR.
+The historical 2026-10-31 result and the 2026-11-29 requalification are recorded in [Phase 3 qualification](PHASE3_QUALIFICATION.md). Phase 2 passed G1–G5 over the tested direct path. Public forced-relay T3/T4 remain GAP / DEFERRED. Independent milestone PR review is required before merge.
 
 - Authoritative clock.
 - Play.
