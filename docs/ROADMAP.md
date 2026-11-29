@@ -8,11 +8,11 @@
 - Thresholds and compatibility claims must come from measurements.
 - Later phases may be replanned when an earlier feasibility gate fails.
 
-The current state is **Phase 0 — Architecture & Feasibility: SOFTWARE FEASIBILITY CLOSED / PASS**. **Phase 1 — Application Foundation: CLOSED / PASS** (exit gate PASS). **Phase 2 — Internet P2P Foundation: MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` — Phases 2A–2D implemented and review pass. **Direct cross-network gate PASS (G1–G5)**. Public forced-relay T3/T4 remain GAP / DEFERRED. **Phase 3 — Local Sync Mode.** Implementation is **COMPLETE**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**. The milestone PR is approved to open and merge is pending.
+The current state is **Phase 0 — Architecture & Feasibility: SOFTWARE FEASIBILITY CLOSED / PASS**. **Phase 1 — Application Foundation: CLOSED / PASS** (exit gate PASS). **Phase 2 — Internet P2P Foundation: MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` — Phases 2A–2D implemented and review pass. **Direct cross-network gate PASS (G1–G5)**. Public forced-relay T3/T4 remain GAP / DEFERRED. **Phase 3 — Local Sync Mode: MERGED / CLOSED / PASS**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**. [PR #5](https://github.com/arunachaleswaranms/Driftless/pull/5) merged into `main` on 2026-11-29 at `7bbcb9e62f368cf8b162430fe096679b60450c51`.
 
 - Spikes 0.1–0.7 completed their software-feasibility questions in controlled testing. Their individual results remain provisional where physical Android or external-network validation was deferred. Spike 0.6 passed independent re-review and was committed at `7bbb10f`.
 - Spike 0.7's first independent review returned `REQUEST CHANGES — DO NOT COMMIT` for host scheduling and stale closure documentation. The fixes and regressions passed final independent review: `PASS — SAFE TO COMMIT AND CLOSE PHASE 0 SOFTWARE FEASIBILITY`. The reviewed implementation was committed at `e1ea11b`, and [PR #1](https://github.com/arunachaleswaranms/Driftless/pull/1) merged into `main` at `17eea6a`.
-- No architecture change was required. Physical Android and external-network qualification debts `DEFERRED-PHYSICAL-001` through `DEFERRED-PHYSICAL-007` remain open. This software gate does not establish product readiness or browser support.
+- No architecture change was required. All seven physical qualification debts were open at Phase 0 software closure. `DEFERRED-PHYSICAL-002` later passed on the tested direct path. See [current physical debt](../PROJECT_STATE.md#physical-qualification-debt). This software gate does not establish product readiness or browser support.
 
 ## Phase 0 — Architecture & Feasibility
 
@@ -29,7 +29,7 @@ Technical spikes:
 
 **Software-feasibility gate — CLOSED / PASS:** Controlled desktop results for Spikes 0.1–0.7 made the Progressive Watch architecture plausible. Final independent review passed, and no architecture change was required.
 
-**Original physical/device exit criterion — OPEN / DEFERRED:** The original master plan and this roadmap call for a real Android Chrome participant, real-network evidence, resource observations, and browser-limit qualification. The software closure did not satisfy that physical criterion. It remains tracked as `DEFERRED-PHYSICAL-001` through `007` and must be resolved at the applicable later device/network gates before any corresponding support or readiness claim. The master plan's full Phase 0 gate wording is retained as the baseline; this split records the actual software-only closure and deferred qualification without changing future phase scope.
+**Original physical/device exit criterion — OPEN / DEFERRED:** The original master plan and this roadmap call for a real Android Chrome participant, real-network evidence, resource observations, and browser-limit qualification. The software closure did not satisfy that physical criterion. The applicable later device and network gates track each remaining debt in [PROJECT_STATE.md](../PROJECT_STATE.md#physical-qualification-debt). The master plan's full Phase 0 gate wording is retained as the baseline; this split records the actual software-only closure and deferred qualification without changing future phase scope.
 
 ## Phase 1 — Application Foundation
 
@@ -63,7 +63,7 @@ The pass is a development gate. It changes no [compatibility](COMPATIBILITY.md) 
 - Disconnect/reconnect.
 - Diagnostics.
 
-**Status — MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` (PR #4). **Physical/network qualification — DEFERRED / NOT CLOSED.** Phase 2 is delivered in four parts:
+**Status — MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` (PR #4). **Direct physical exit gate — PASS on the tested path.** Phase 2 is delivered in four parts:
 
 | Part     | Scope                              | Status                                 |
 | -------- | ---------------------------------- | -------------------------------------- |
@@ -76,7 +76,7 @@ Phase 2A added the shared protocol package (versioned envelope, room messages, s
 
 Phase 2B added the browser room UI and signaling client, WebRTC negotiation relayed by the service with fixed roles, a negotiation ID, and explicit SDP and ICE bounds, trickle ICE, a STUN configuration boundary (no server by default), and one ordered, reliable data channel confirmed by a handshake in both directions. Its browser evidence is automated, with two browser contexts on one development machine. It passed independent review.
 
-Phase 2C added authenticated signaling resume — a separate per-participant resume secret answered by challenge and proof, never resent — with stable participant identity, a bounded reconnect grace period, a bounded browser retry schedule, snapshot reconciliation with no replay, a working data channel kept through signaling loss, and recovery of a failed peer transport by a fresh peer connection and negotiation (no `restartIce()`), bounded to four negotiations per guest membership. Its evidence is automated: Node, loopback, jsdom, and two browser contexts on one development machine. It passed independent review.
+Phase 2C added authenticated signaling resume — a separate per-participant resume secret answered by challenge and proof, never resent — with stable participant identity, a bounded reconnect grace period, a bounded browser retry schedule, snapshot reconciliation with no replay, a working data channel kept through signaling loss, and recovery of a failed peer transport by a fresh peer connection and negotiation (no `restartIce()`), originally bounded to four negotiations per guest membership. Phase 3 recovery hardening replaced that lifetime bound with a consecutive-negotiation budget. Its evidence is automated: Node, loopback, jsdom, and two browser contexts on one development machine. It passed independent review.
 
 Phase 2D added browser-local connection diagnostics — states, the selected ICE path classified as direct, TURN relay, or unknown from `getStats()`, candidate types, and counts, with no address exposed and nothing sent anywhere — and short-lived TURN credentials issued by the signaling service to authenticated room members with the provider-neutral TURN REST scheme ([ADR-0007](adr/0007-ephemeral-turn-credentials.md)), a qualification-only relay policy, and a deployment boundary ([DEPLOYMENT.md](DEPLOYMENT.md)). Its automated evidence is Node, loopback, jsdom, and two browser contexts on one development machine. It passed software review. The historical physical/network qualification attempt at `3a59222` on 2026-10-04 is **NOT CLOSED** ([PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md)): the physical OnePlus Nord 5 was identified, but no cellular / Wi-Fi-off two-device session, real recovery, or selected-path evidence was observed (G1–G5 GAP). No publicly reachable TURN service was available (T3/T4 GAP; T1/T2 software PASS).
 
@@ -86,7 +86,7 @@ The Phase 2 implementation milestone is complete. Its direct cross-network exit 
 
 ## Phase 3 — Local Sync Mode
 
-**Status — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS.** Phase 3 starts from the Phase 2 merge. Its approval and dated evidence are in [Phase 3 qualification](PHASE3_QUALIFICATION.md#independent-final-review-approval).
+**Status — MERGED / CLOSED / PASS.** Phase 3 started from the Phase 2 merge. Its approval and dated evidence are in [Phase 3 qualification](PHASE3_QUALIFICATION.md#independent-final-review-approval).
 
 Implementation sequencing introduced by Phase 3A (does not change the overall exit gate):
 
@@ -99,7 +99,7 @@ Implementation sequencing introduced by Phase 3A (does not change the overall ex
 
 3A implements bounded identity and explicit readiness. 3B adds host-authoritative Play/Pause/Seek and the paused baseline. 3C implements heartbeat, clock estimation and guest drift correction. 3D requalified the frozen recovery-hardening and development-dependency candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. Phase 3 software qualification **PASS**. Physical/network qualification **PASS**.
 
-The historical 2026-10-31 result and the 2026-11-29 requalification are recorded in [Phase 3 qualification](PHASE3_QUALIFICATION.md). Phase 2 passed G1–G5 over the tested direct path. Public forced-relay T3/T4 remain GAP / DEFERRED. Independent milestone PR review is required before merge.
+The historical 2026-10-31 result and the 2026-11-29 requalification are recorded in [Phase 3 qualification](PHASE3_QUALIFICATION.md). Phase 2 passed G1–G5 over the tested direct path. Public forced-relay T3/T4 remain GAP / DEFERRED.
 
 - Authoritative clock.
 - Play.
@@ -115,6 +115,8 @@ The historical 2026-10-31 result and the 2026-11-29 requalification are recorded
 
 ## Phase 4 — Room Reliability & UX
 
+**Status — NOT STARTED / PREFLIGHT.** This is the next planned phase.
+
 - Secure invites.
 - Reconnect.
 - Host disconnect handling.
@@ -127,6 +129,8 @@ The historical 2026-10-31 result and the 2026-11-29 requalification are recorded
 **Exit gate:** Two-person rooms handle the documented disconnect, malformed-input, expired-invite, and user-error scenarios without losing authority or leaking sensitive information, and diagnostics support field triage.
 
 ## Phase 5 — Progressive Watch Technical Spike
+
+**Status — NOT STARTED.**
 
 - MP4.
 - Fragmentation.
@@ -142,6 +146,8 @@ The historical 2026-10-31 result and the 2026-11-29 requalification are recorded
 Phase 0 tests architectural plausibility early; Phase 5 tests the integrated product-shaped pipeline after the foundational phases. Neither is a compatibility claim by itself.
 
 ## Phase 6 — Progressive Watch Productionization
+
+**Status — NOT STARTED.**
 
 - Resumable transfer.
 - Adaptive buffering.

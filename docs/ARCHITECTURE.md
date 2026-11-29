@@ -2,7 +2,7 @@
 
 ## Status and Scope
 
-This document describes the accepted high-level architecture for Driftless. It is a design baseline, not an implementation description. All components are planned unless explicitly recorded as completed in [PROJECT_STATE.md](../PROJECT_STATE.md).
+This document describes the accepted high-level architecture for Driftless. It is a design baseline, not an implementation description. [PROJECT_STATE.md](../PROJECT_STATE.md) records the implementation and qualification status of each phase.
 
 ## System Context
 
@@ -73,7 +73,7 @@ These responsibilities remain the accepted target architecture. Current implemen
 
   Diagnostics are observational and browser-local: read on connect, after recovery, and on request, discarded with their peer connection, never sent anywhere, and never a cause of renegotiation.
 
-- `packages/protocol/` (Phase 2A, extended in Phase 2B) contains the shared, transport-neutral contract implemented so far: the versioned JSON envelope, the client ↔ signaling room messages, the WebRTC negotiation messages and negotiation ID, the peer connection handshake, identifier formats, bounds counted in UTF-8 bytes, the signaling error vocabulary, and strict parsing. Other message families remain conceptual; see [PROTOCOL.md](PROTOCOL.md).
+- `packages/protocol/` (Phase 2A, extended in Phase 2B) contains the shared, transport-neutral contract implemented so far: the versioned JSON envelope, the client ↔ signaling room messages, the WebRTC negotiation messages and negotiation ID, the peer connection handshake, identifier formats, bounds counted in UTF-8 bytes, the signaling error vocabulary, and strict parsing. Phase 3 extends the implemented contract with Local Sync and recovery accounting. Social, transfer, and diagnostics message families remain conceptual. See [PROTOCOL.md](PROTOCOL.md).
 - `services/signaling/` (Phase 2A, extended in Phase 2B and 2C) contains an ephemeral signaling service: Node's HTTP server, a `ws` WebSocket endpoint at `/v1/signaling`, a health endpoint, and an in-memory store of two-person rooms with room creation, invite-secret join, leave, and expiry. Room state is kept separate from the transport (socket → protocol parser → connection controller → room store). In Phase 2B it relays offer, answer, and ICE messages between the two members of a room; the room store decides legality and the recipient from membership and keeps only counters and flags. In Phase 2C a participant is a stable membership — identity, role, and a derived resume key — and a connection is only its current binding: an ordinary transport loss holds the membership for a bounded grace period, a new connection takes it over only by answering a one-time challenge, policy closures and leaves end it at once, WebSocket pings detect dead connections, and recovery offers replace a failed negotiation within a bounded budget. It has no persistence, parses no SDP, and never handles media; a restart loses every room.
 - In production the client expects the signaling path on its own origin, so a deployment routes `/v1/signaling` to the service behind TLS. The development and preview servers forward the path to a loopback service. The expected deployment topology — TLS reverse proxy, loopback-bound service, coturn — is in [DEPLOYMENT.md](DEPLOYMENT.md); whether one existed for qualification is recorded in [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md).
 - In Phase 2D the service also issues each admitted member its ICE configuration: configured STUN servers, and TURN servers with a short-lived credential it derives from a secret shared with the TURN server ([ADR-0007](adr/0007-ephemeral-turn-credentials.md)). It is not a TURN server and relays no media.
@@ -154,7 +154,7 @@ Local Sync heartbeat     SYNC on the peer data channel (500 ms), unchanged and i
 - **Stale mobile sockets.** The service's default ping interval is 5 s, so a silently dead socket is unbound within two intervals, and only then does the reconnect grace start. The browser's resume schedule (0, 0.25, 0.5, 1, 2 s, then 4 s steps; 19 attempts, 59.75 s of delays, each attempt bounded at 5 s) treats `SESSION_UNAVAILABLE` as retryable while it lasts. A live, responsive binding is never taken over, even with a valid resume proof.
 - **Diagnostics.** Browser-local fixed tokens and counts per membership: transient disconnects recovered in place, peer sessions lost, the last loss (`PeerFailure` plus `disconnect_timeout` / `failed` / `closed`), the last lost session's path class (DIRECT, TURN_RELAY, UNKNOWN), and whether recovery stopped at its bound. No candidate, address, SDP, filename, or browser error text.
 
-Signaling-only loss is unchanged: a healthy data channel keeps Local Sync, playback, Ready identities, revision, and SYNC running while signaling resumes. This is implementation and automated evidence only; physical requalification is pending ([PHASE3_QUALIFICATION.md](PHASE3_QUALIFICATION.md)).
+Signaling-only loss is unchanged: a healthy data channel keeps Local Sync, playback, Ready identities, revision, and SYNC running while signaling resumes. Signaling-only recovery has automated evidence. The 2026-11-29 physical requalification passed with fresh-peer recovery after a cellular outage. See the [Phase 3 qualification record](PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29).
 
 ## Web Client Components
 
@@ -202,11 +202,11 @@ Typical responsibilities:
 
 ### Synchronization Plane
 
-The synchronization plane carries small control and state messages such as readiness, play, pause, seek, synchronization heartbeats, chat, and reactions. The host is the initial authoritative playback source. This plane must function for Local Sync without enabling the media transfer plane.
+The synchronization plane carries readiness, play, pause, seek, and synchronization heartbeats. Chat and reactions are planned for Phase 4. The host is the initial authoritative playback source. This plane must function for Local Sync without enabling the media transfer plane.
 
 ### Media Transfer Plane
 
-The media transfer plane exists only for Progressive Watch. It carries metadata, bounded binary chunks, acknowledgements, buffer state, integrity information, cancellation, and recovery state. It coordinates with the buffer manager but remains separate from playback authority.
+The planned media transfer plane is exclusive to Progressive Watch. It will carry metadata, bounded binary chunks, acknowledgements, buffer state, integrity information, cancellation, and recovery state. It coordinates with the buffer manager but remains separate from playback authority.
 
 Separation is mandatory: congestion, cancellation, or failure in media transfer must not silently redefine host authority; a signaling reconnect must not imply media completion; and Local Sync must not activate file-transfer behavior.
 
@@ -254,7 +254,7 @@ The choice has costs: connectivity variability, TURN exposure, browser constrain
 | Direct connection fails | Attempt configured TURN fallback; report whether relay is used. (Phase 2D: TURN servers from the service's configuration are offered to every peer connection with ICE policy `all`; diagnostics report the selected path.) |
 | TURN unavailable or unaffordable | Fail connection or Progressive Watch clearly; do not claim P2P succeeded. |
 | Peer disconnects temporarily | Preserve bounded resumable state, renegotiate as needed, and reconcile authority before resuming. (Phase 2C: signaling membership is held for a bounded grace period and resumed by proof; a failed transport is replaced by a fresh negotiation; both reconcile with the service's snapshot. Phase 3 recovery hardening: a `disconnected` peer connection is given a 5-second grace in place, and the negotiation budget restarts after every mutually established session.) |
-| Host disconnects permanently | Pause safely and follow a later-defined host-disconnect policy; do not invent authority. |
+| Host disconnects permanently | Pause safely. When the host membership ends, the room closes and its invite becomes invalid. The service never promotes the guest. See the [room rules](PROTOCOL.md#room-rules). |
 | Local files do not match | Block synchronized start for Local Sync and present mismatch details that do not disclose paths. |
 | Unsupported media or codec | Reject Progressive Watch before transfer where possible and retain Local Sync as an independent option. |
 | Data channel congestion | Apply backpressure and prioritize playback-critical data; never enqueue unbounded bytes. |
@@ -267,4 +267,4 @@ The choice has costs: connectivity variability, TURN exposure, browser constrain
 
 ## Unresolved Design Areas
 
-Phase 0 supplied controlled desktop evidence for fragmentation, bounded data-channel transfer, MSE, OPFS, and parts of multi-GB resource behavior; see the [Phase 0 results](../spikes/phase0/). Physical Android, real-network/TURN behavior, broad browser compatibility, physical-device fingerprinting cost, reconnect behavior on real networks, and production parameter choices still need evidence. These choices are intentionally not frozen here.
+Phase 0 supplied controlled desktop evidence for fragmentation, bounded data-channel transfer, MSE, OPFS, and parts of multi-GB resource behavior; see the [Phase 0 results](../spikes/phase0/). The November Local Sync qualification covers reconnect on one direct path. Broader physical Android, network and browser coverage, public TURN, physical-device fingerprinting cost, and production parameter choices still need evidence. These choices are intentionally not frozen here.

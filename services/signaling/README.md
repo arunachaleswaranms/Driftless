@@ -41,7 +41,7 @@ The development origin default is the web client's Vite servers on loopback: `ht
 
 The web client connects to `/v1/signaling` on its own origin. Its development and preview servers forward that path to this service (default `http://127.0.0.1:8787`), passing the browser's `Origin` through unchanged, so this origin policy still applies. A deployment must route the path the same way behind TLS.
 
-The one-hour room lifetime, the 30-second reconnect grace period, the 5-second ping interval (15 seconds before Phase 3 recovery hardening), and the one-hour credential lifetime are provisional engineering defaults, not product decisions; the ping interval awaits physical mobile requalification. A secret setting without `SIGNALING_TURN_URLS`, both secret settings at once, TURN URLs without a secret, an unreadable secret file, and a weak or malformed secret all stop the service with a message that never contains the secret.
+The one-hour room lifetime, the 30-second reconnect grace period, the 5-second ping interval (15 seconds before Phase 3 recovery hardening), and the one-hour credential lifetime are provisional engineering defaults, not product decisions. The five-second ping interval was used for the [accepted USB cellular recovery run](../../docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29). A secret setting without `SIGNALING_TURN_URLS`, both secret settings at once, TURN URLs without a secret, an unreadable secret file, and a weak or malformed secret all stop the service with a message that never contains the secret.
 
 ## Production boundary: HTTPS and WSS
 

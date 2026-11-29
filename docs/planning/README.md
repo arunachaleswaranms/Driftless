@@ -2,7 +2,7 @@
 
 ## Master baseline
 
-[Driftless_Master_Project_Plan_v0.1.docx](Driftless_Master_Project_Plan_v0.1.docx) is the original comprehensive project plan and PRD-style baseline. It is retained as written; it is not the live execution log. Its Phase 0 checklist includes physical Android and real-network evidence. Phase 0 closed its **software-feasibility** gate after independent review, while those physical/network criteria remain open and deferred. The [roadmap](../ROADMAP.md) records this distinction without changing the master baseline.
+[Driftless_Master_Project_Plan_v0.1.docx](Driftless_Master_Project_Plan_v0.1.docx) is the original comprehensive project plan and PRD-style baseline. It is retained as written; it is not the live execution log. Its Phase 0 checklist includes physical Android and real-network evidence. Phase 0 closed its **software-feasibility** gate after independent review, while those physical/network criteria were deferred to later qualification. The [roadmap](../ROADMAP.md) records this distinction without changing the master baseline.
 
 ## Current authoritative records
 
@@ -20,8 +20,9 @@
 | Phase 0 empirical feasibility evidence | [Spike results](../../spikes/phase0/) |
 | Phase 1 exit-gate qualification evidence | [PHASE1_QUALIFICATION.md](../PHASE1_QUALIFICATION.md) |
 | Phase 2 physical/network qualification evidence and deferred gaps | [PHASE2_QUALIFICATION.md](../PHASE2_QUALIFICATION.md) |
+| Phase 3 Local Sync qualification and milestone merge | [PHASE3_QUALIFICATION.md](../PHASE3_QUALIFICATION.md) |
 | Deployment boundary (HTTPS/WSS, TURN) | [DEPLOYMENT.md](../DEPLOYMENT.md) |
 
 The master plan remains the historical baseline. Accepted architecture decisions live in the ADRs; current execution state lives in `PROJECT_STATE.md`; detailed phase progression lives in `ROADMAP.md`; and observed Phase 0 results live with the spikes. A controlled spike result does not establish product compatibility or close deferred physical and network qualification.
 
-Phase 2 implementation is MERGED / COMPLETE at `2dd7dea8798bcfc742c8902e853cef69c053eecd`; its physical/network qualification is DEFERRED / NOT CLOSED and the literal physical exit gate is NOT PASSED. Phase 3 — Local Sync Mode is IN PROGRESS on `phase/3-local-sync`. Phase 3A implements identity/readiness; 3B–3D are NOT STARTED and the Phase 3 exit gate is NOT PASSED. The deferred Phase 2 gates remain mandatory before final product/release qualification and must not be inferred from later software milestones.
+Phase 2 is **MERGED / COMPLETE** at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Its physical exit gate passed on the tested direct path. Public forced-relay T3/T4 remain **GAP / DEFERRED**. Phase 3 — Local Sync Mode is **MERGED / CLOSED / PASS** through [PR #5](https://github.com/arunachaleswaranms/Driftless/pull/5). Phase 4 — Room Reliability & UX is next and implementation has yet to start.

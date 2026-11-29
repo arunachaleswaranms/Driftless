@@ -20,7 +20,7 @@ Driftless
 
 **Architecture conclusion:** No architecture change required.
 
-**Physical and real-network qualification:** DEFERRED; `DEFERRED-PHYSICAL-001` through `007` remain OPEN. Software closure is not a product support or physical-device pass.
+**Physical and real-network qualification at Phase 0 closure:** DEFERRED. All seven physical debts were open at that milestone. See [current physical qualification debt](#physical-qualification-debt).
 
 ## Current Development Stage
 
@@ -44,25 +44,32 @@ Phase 2 — Internet P2P Foundation: **MERGED / COMPLETE**.
 
 The 2026-11-29 attempt at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` passed G1–G5 on the tested direct path. The 2026-10-31 G5 failure remains recorded in [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md). T1/T2 are software PASS and public forced-relay T3/T4 remain GAP / DEFERRED.
 
-Phase 3 — Local Sync Mode.
+Phase 3 — Local Sync Mode: **MERGED / CLOSED / PASS**.
 
 - Phase 3A, 3B and 3C — **IMPLEMENTED / REVIEW PASS**
 - Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS**
 - Phase 3 implementation — **COMPLETE**
 - Phase 3 software and physical/network qualification — **PASS**
-- Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**
-- Phase 3 milestone PR — **APPROVED**. Phase 3 merge — **PENDING**
-- Phase 4 — **NOT STARTED**
+- Phase 3 exit gate — **PASS** on physically qualified application candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
+- Last milestone merge — [PR #5](https://github.com/arunachaleswaranms/Driftless/pull/5), merged into `main` at `7bbcb9e62f368cf8b162430fe096679b60450c51` on 2026-11-29 at 16:11:26 UTC.
+- Approved Phase 3 head — `fd521b7428aaf271eb33cb875c12af37779ea20f`.
+- Final physical qualification evidence commit — `96af2f651e923f359ac7c38b236a590f74bb2ba2`. See the [Phase 3 qualification record](docs/PHASE3_QUALIFICATION.md).
+
+Phase 4 — Room Reliability & UX: **NOT STARTED / PREFLIGHT**. Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
+
+### Recorded software baseline
+
+The Phase 3 milestone verification recorded 315 protocol, 109 sync-engine, 222 signaling and 500 web tests passing (1,146 workspace), plus 14 qualification-tool tests and 76 Chromium E2E tests. There were zero failures, unexpected skips or retries. The production audit had zero vulnerabilities. The full audit recorded nine moderate development findings for `GHSA-g3hv-75wg-m249` and zero high or critical findings. See the [recorded verification](docs/TEST_PLAN.md#recorded-phase-3-milestone-pr-verification).
 
 ### Implementation and qualification policy
 
 Phase 2 implementation is merged at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Direct physical Android establishment and authenticated cellular recovery passed on the tested device pair. Public forced-relay T3/T4 remain open release-level qualification debt.
 
-## Current Branch
+## Post-Merge Baseline
 
-`phase/3-local-sync`
+The post-merge baseline branch is `main`. The Phase 3 SHA above identifies the last milestone merge.
 
-Phase 0 was merged through PR #1 at `17eea6a`. Phase 1 was merged through PR #3 at `4559bf4f0692f3b491819229d3596a81c0d319be`. Phase 2 merged through PR #4 at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Phase 3 work uses `phase/3-local-sync`, based on that exact merged `main`.
+Phase 0 was merged through PR #1 at `17eea6a`. Phase 1 was merged through PR #3 at `4559bf4f0692f3b491819229d3596a81c0d319be`. Phase 2 merged through PR #4 at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. The Phase 3 development branch `phase/3-local-sync` began at the Phase 2 merge.
 
 ## Repository Status
 
@@ -82,7 +89,7 @@ The master planning document exists at `docs/planning/Driftless_Master_Project_P
 ## Accepted Architecture
 
 - TypeScript, React, Vite, PWA, and HTML5 video form the planned web-client baseline.
-- WebRTC is peer-to-peer-first; `RTCDataChannel` is planned for synchronization data and, in Progressive Watch, media transport.
+- WebRTC is peer-to-peer-first; `RTCDataChannel` carries Local Sync control and synchronization. Media transport is planned for Progressive Watch.
 - A small signaling service coordinates sessions and WebRTC negotiation but should not normally carry or permanently store media.
 - STUN supports direct connectivity. TURN is the necessary fallback when direct connectivity fails and can relay media, creating bandwidth and cost exposure.
 - Initial playback synchronization is host-authoritative.
@@ -96,7 +103,7 @@ The master planning document exists at `docs/planning/Driftless_Master_Project_P
 
 See [Architecture](docs/ARCHITECTURE.md), [Media Pipeline](docs/MEDIA_PIPELINE.md), and the [accepted ADRs](docs/adr/).
 
-## Completed
+## Phase 0 Completion Record
 
 - Initial directory structure is present.
 - Master planning DOCX is present under `docs/planning/`.
@@ -191,11 +198,11 @@ See [Architecture](docs/ARCHITECTURE.md), [Media Pipeline](docs/MEDIA_PIPELINE.m
   - All Phase 0 Node tests now pass: **120 tests, 0 failures**, including 28 Spike 0.7 scheduling unit and deterministic simulation tests. The simulated regressions fail against a model of the pre-fix scheduler.
   - In `AUTOMATED DESKTOP / CONTROLLED NETWORK` Chrome 153, reproductions A and B hung permanently (33.95 s) on a copy of the pre-fix build and passed 4/4 each on the fixed build. Three seeded mixed-seek stress runs (783 seeks, including bursts during backpressure, SourceBuffer updates, and active transport) had 0 permanent hangs, 0 pipeline failures, 63/63 gap crossings, 0 redeliveries, host send-ahead ≤ 20 s, and a maximum RTC `bufferedAmount` of 589,856 B. A full E2E regression pass (early playback at 2.911789%, concurrency, cap, backpressure, hold/underrun/recovery, buffered and remote seek, an eviction gap, malformed input, cleanup, and a second run with an unbuffered seek) passed.
 
-No product feature is complete. Spikes 0.1–0.7 completed their software-feasibility questions, and Phase 0 software feasibility is closed after the final independent review passed. Spike 0.2 and Spike 0.3 retain `PROVISIONAL PASS — EXTERNAL NETWORK VALIDATION DEFERRED`; Spikes 0.1, 0.4, 0.5, and 0.6 retain `PROVISIONAL PASS — PHYSICAL ANDROID DEFERRED`. Spike 0.5 real-world media coverage remains `MANUAL TEST REQUIRED`. Spike 0.6 passed independent re-review after fixes for B1, B2, and B3 and was committed at `7bbb10f`. Spike 0.7's provisional software result was accepted on final independent review after its first `REQUEST CHANGES — DO NOT COMMIT` and subsequent fixes; it was committed at `e1ea11b`. Physical Android, external-network, and real-world media qualification remain deferred.
+At the Phase 0 milestone, no product feature was complete. Spikes 0.1–0.7 completed their software-feasibility questions, and Phase 0 software feasibility is closed after the final independent review passed. Spike 0.2 and Spike 0.3 retain `PROVISIONAL PASS — EXTERNAL NETWORK VALIDATION DEFERRED`; Spikes 0.1, 0.4, 0.5, and 0.6 retain `PROVISIONAL PASS — PHYSICAL ANDROID DEFERRED`. Spike 0.5 real-world media coverage remains `MANUAL TEST REQUIRED`. Spike 0.6 passed independent re-review after fixes for B1, B2, and B3 and was committed at `7bbb10f`. Spike 0.7's provisional software result was accepted on final independent review after its first `REQUEST CHANGES — DO NOT COMMIT` and subsequent fixes; it was committed at `e1ea11b`. Physical Android, external-network, and real-world media qualification remain deferred.
 
 ## Phase 1 — Application Foundation
 
-**Phase status:** CLOSED / PASS. **Phase 1 exit gate:** PASS, evaluated at revision `4bf6e311723ff3c59dc47d9b3b108c9006f0d7a3`. The detailed evidence record is [PHASE1_QUALIFICATION.md](docs/PHASE1_QUALIFICATION.md). This is an application-foundation development gate, not a product support declaration: every [COMPATIBILITY.md](docs/COMPATIBILITY.md) status is unchanged, and `DEFERRED-PHYSICAL-001` through `007` remain open. The Phase 1 branch passed independent review and was merged through PR #3 at `4559bf4`.
+**Phase status:** CLOSED / PASS. **Phase 1 exit gate:** PASS, evaluated at revision `4bf6e311723ff3c59dc47d9b3b108c9006f0d7a3`. The detailed evidence record is [PHASE1_QUALIFICATION.md](docs/PHASE1_QUALIFICATION.md). The application-foundation gate changed no compatibility classifications or physical debt at the time. See [current compatibility](docs/COMPATIBILITY.md) and [physical debt](#physical-qualification-debt). The Phase 1 branch passed independent review and was merged through PR #3 at `4559bf4`.
 
 | Part | Scope | Status |
 | --- | --- | --- |
@@ -279,7 +286,9 @@ This is development evidence and not a compatibility claim. Playwright's Chromiu
 
 ## Phase 2 — Internet P2P Foundation
 
-**Implementation status:** COMPLETE. **Merge status:** READY. **Physical/network qualification:** DEFERRED / NOT CLOSED. **Literal Phase 2 physical exit gate:** NOT PASSED — "Two real devices on different networks establish and recover an authenticated WebRTC data-channel session. Evidence records whether the selected path is direct P2P or TURN relay." The implementation milestone closes software delivery only; the original physical gate remains mandatory before final product/release qualification.
+The implementation sections below describe the original Phase 2 revisions. [Phase 3 recovery hardening](#recovery-hardening-implementation--2026-10-31) superseded Phase 2C’s signaling heartbeat, resume schedule and negotiation budget.
+
+**Implementation status:** COMPLETE. **Merge status:** MERGED (PR #4). The Phase 2 direct physical exit gate passed on the tested path on 2026-11-29. Public forced-relay T3/T4 remain GAP / DEFERRED. See the [Phase 2 qualification record](docs/PHASE2_QUALIFICATION.md).
 
 ### Phase 2A — Protocol & Signaling Foundation (IMPLEMENTED / REVIEW PASS)
 
@@ -389,7 +398,7 @@ Implemented on `phase/2-internet-p2p-foundation` on top of the reviewed Phase 2B
 
 ### Phase 2D — Diagnostics / Real-Network Closure (IMPLEMENTED / REVIEW PASS)
 
-Implemented on `phase/2-internet-p2p-foundation` on top of the reviewed Phase 2C commit `df21cad`: the software candidate at `f46616c`, and the fix for a defect its installed-Chrome run found at `aeb7f96`. Phase 2D software review passed; the complete Phase 2 milestone still requires independent PR review before merge. The separate real-device, real-network evaluation is recorded in [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md): **DEFERRED / NOT CLOSED**.
+Implemented on `phase/2-internet-p2p-foundation` on top of the reviewed Phase 2C commit `df21cad`: the software candidate at `f46616c`, and the fix for a defect its installed-Chrome run found at `aeb7f96`. Phase 2D software review passed. Its contemporaneous physical/network outcome was **DEFERRED / NOT CLOSED**. The [Phase 2 qualification record](docs/PHASE2_QUALIFICATION.md) retains that result and records the later direct-path PASS.
 
 - **Connection diagnostics.** `apps/web/src/features/room/connectionStats.ts` classifies the selected ICE path from `RTCPeerConnection.getStats()`: `transport.selectedCandidatePairId` → the candidate pair (`succeeded`, or `in-progress` with connectivity-check responses already received, which is how Chrome 154 reports the working pair during a periodic re-check) → its local and remote candidates' `candidateType`. `TURN_RELAY` is a relay candidate on either side; `DIRECT` is a known pair with neither relayed (host, srflx, prflx — not necessarily one network); everything less certain, including no or conflicting selected pairs, a missing or unfamiliar candidate, a pair that has not succeeded, and failed statistics, is `UNKNOWN` with a fixed reason. A single pair marked `selected: true` is used only when no transport names a pair. Only candidate types and transport/relay protocols are read into the result; no address, port, candidate string, URL, SDP, ICE username fragment, fingerprint, or identifier.
 - **Diagnostics lifecycle.** The room controller reads statistics once when a peer connection becomes connected (including every recovered one) and on **Refresh diagnostics**; there is no polling and no timer. A replaced or closed connection's snapshot is discarded at once and a late read of it is dropped, so diagnostics always describe the current connection. Diagnostics are observational: a failure leaves the path `UNKNOWN`; nothing renegotiates, restarts ICE, changes policy, or recovers because of them. They have their own subscription, so room-state subscribers see exactly the Phase 2C notifications. Nothing is sent anywhere, persisted, or logged.
@@ -415,7 +424,7 @@ Implemented on `phase/2-internet-p2p-foundation` on top of the reviewed Phase 2C
 
 The wire identity is bound to the current SessionId. Every new selected file receives a cryptographically random 128-bit MediaSelectionId. Only version 1, session-scoped fingerprint, byte length, selection IDs, and fixed protocol state cross `driftless-control`. Explicit Ready is tied to the current confirmed matching pair. Local replacement, clear, errors, remote changes, and peer replacement invalidate dependent readiness. Stale selection evidence is ignored. Fresh channels regenerate current MEDIA_INFO, re-establish match, and require both users to Ready again; signaling reconnect with a surviving channel preserves setup state.
 
-All identity/readiness state stays in page memory. Phase 3A adds no playback controls, heartbeat, clock/drift logic, media transfer, persistence, or Progressive Watch. Automated evidence and exact commands are recorded in [PHASE3A_IMPLEMENTATION.md](docs/PHASE3A_IMPLEMENTATION.md). Phase 3 exit gate remains **NOT PASSED**. Phase 2 physical/network qualification remains **DEFERRED / NOT CLOSED**, and `DEFERRED-PHYSICAL-001` through `007` remain OPEN.
+All identity/readiness state stays in page memory. Phase 3A adds no playback controls, heartbeat, clock/drift logic, media transfer, persistence, or Progressive Watch. Automated evidence and exact commands are recorded in [PHASE3A_IMPLEMENTATION.md](docs/PHASE3A_IMPLEMENTATION.md). At the Phase 3A review, the Phase 3 exit gate was **NOT PASSED**, Phase 2 physical/network qualification was **DEFERRED / NOT CLOSED**, and all seven physical debts were open.
 
 Independent review correction **3A-01** adds a receiver-local inbound application token bucket at the PeerSession control-channel trust boundary: burst **32**, refill **8 messages/second**, per-session state, with handshake traffic excluded. A valid excess message is not dispatched; `application_rate_limit` fails the session once and existing Phase 2C fresh-peer recovery invalidates remote identity/readiness and reannounces retained local identity. Protocol, wire version, fingerprint algorithm, signaling, and outbound application sends are unchanged. The user reported independent review PASS for both Phase 3A commits before authorizing Phase 3B. Phase 3A is IMPLEMENTED / REVIEW PASS. Updated verification is recorded separately from original evidence in [PHASE3A_IMPLEMENTATION.md](docs/PHASE3A_IMPLEMENTATION.md).
 
@@ -429,7 +438,7 @@ Both-ready creates a PAUSE revision-1 baseline at the host current position. Exp
 
 Independent review correction **3B-01** binds READY to a fresh participant-local 128-bit ReadinessId and PLAY/PAUSE/SEEK to both current Ready intents as well as selections. IDs are generated once after successful explicit preparation, cleared with invalidated readiness, and never persisted/displayed/logged or sent through signaling. Old same-media/revision-1 baselines cannot activate a new Ready cycle; revision reset to 1 is safe inside a fresh readiness pair. The exact opposite-direction 2 s stale baseline / 6 s genuine baseline and PLAYBACK_UNAVAILABLE regressions pass. Protocol version, host role enforcement, transport sequences, message bound and burst-32/refill-8/s limiter remain unchanged. **3B — IMPLEMENTED / REVIEW PASS.**
 
-Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMENTATION.md). That historical 3B evidence introduces no heartbeat/drift correction. Phase 3C is now **IMPLEMENTED / REVIEW PASS** (separate evidence); 3D is **QUALIFICATION NOT CLOSED**; Phase 3 remains **IN PROGRESS**, exit gate **NOT PASSED**. Phase 2 physical/network qualification remains **DEFERRED / NOT CLOSED**.
+Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMENTATION.md). That historical 3B evidence introduces no heartbeat/drift correction. Phase 3C review and Phase 3D qualification are recorded in their own sections.
 
 ## Open Deferred Qualification
 
@@ -438,7 +447,7 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Remaining Work
 
-- Phase 3 milestone PR review and merge are pending. The independent qualification review passed on the [2026-11-29 USB cellular evidence](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+- Phase 4 — Room Reliability & UX is next. Implementation awaits the Phase 4 design and review.
 - Media transfer and Progressive Watch production implementation remain not started.
 
 ## Evidence Classification Policy
@@ -454,6 +463,8 @@ Use these labels without promotion between categories:
 Automation and emulator evidence may improve confidence but never satisfy a physical-device gate. If a future spike cannot establish architectural feasibility without a real external device or network, stop and report that limitation.
 
 ## Physical Qualification Debt
+
+`DEFERRED-PHYSICAL-001` and `003`–`007` remain **OPEN**.
 
 - `DEFERRED-PHYSICAL-001 — Spike 0.1 Android Chrome local media qualification`: validate file selection, playback, pause/resume, seeks, lifecycle cleanup, errors, and representative large-file resource behavior on physical Android Chrome. Android architecture risk remains unqualified; final Android support cannot be claimed.
 - `DEFERRED-PHYSICAL-002 — Spike 0.2 Android Chrome and external-network WebRTC qualification` — **PASS on the tested direct path**. The 2026-11-29 Mac Wi-Fi and OnePlus cellular run established and recovered an authenticated data channel. Public forced-relay evidence remains tracked under T3/T4. See [Phase 2 qualification](docs/PHASE2_QUALIFICATION.md).
@@ -494,9 +505,9 @@ The project intentionally accumulates these physical Android gates for the later
 
 ## Current Blockers
 
-The literal Phase 2 physical exit gate remains **NOT PASSED**. On 2026-10-31 the physical Mac (Wi-Fi) / Android (cellular, Wi-Fi OFF) pair passed public reachability, authenticated cross-network join, channel and DIRECT/DIRECT selected paths (G1–G4). Genuine cellular-interruption recovery FAILED (G5): the known heartbeat/resume-schedule limitation stranded the guest after restoration, and spontaneous DIRECT path failures had already used the four-negotiation membership bound. Those spontaneous failures also failed the Phase 3 30-minute steady-state run. No publicly reachable TURN service was available for T3/T4. These are deferred qualification blockers, not implementation-merge blockers; see [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md#blocking-findings). They must be resolved before final product/release qualification.
+The October cellular G5 and Phase 3 continuity failures are retained in the [2026-10-31 evidence](docs/PHASE3_QUALIFICATION.md#physical-usb-cellular-attempt--2026-10-31). The 2026-11-29 requalification passed the direct-path gates. Public forced-relay T3/T4 and the remaining [physical qualification debts](#physical-qualification-debt) still require evidence for applicable release claims.
 
-No architecture blocker has been observed. Spike 0.1 has no exact desktop memory measurements and retains physical Android debt. Spike 0.2 proves controlled same-host browser connectivity only; different-NAT, carrier-network, physical Android, and TURN behavior remain unqualified. The selected host/host pair must not be generalized to Internet reachability.
+No architecture blocker has been observed. Spike 0.1 retains physical Android lifecycle and representative large-file debt. Spike 0.2 established same-host connectivity. The November USB cellular run separately established one direct cross-network configuration. Broader browser, device and network qualification remains open.
 
 Spike 0.3 proves bounded, integrity-checked binary transfer in same-host headless Chrome only. The following remain inputs to later transfer-engine design, not blockers:
 
@@ -555,9 +566,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-3C independent review PASS is approved by the user at `03a19b0e22a13a37f6c4dba20aa7ba187ca134a0`. Phase 3D software qualification passed at `778de3a839d468527ad4789ebdc24fda42b06453`; the physical/network gate remains NOT CLOSED. Complete objective USB/CDP physical measurement, cellular/Wi-Fi-off establishment, the 30-minute run and real recovery. Do not open the milestone PR. Phase 3 exit gate remains NOT PASSED. Deferred Phase 2 physical/network qualification remains mandatory before final product/release qualification and must not be inferred from later software milestones.
-
-`DEFERRED-PHYSICAL-001` through `DEFERRED-PHYSICAL-007` remain open and must be retained through their applicable qualification gates.
+Complete independent review of the Phase 4.0 documentation reconciliation. Prepare the Phase 4 design after that review and separate authorization.
 
 ## Decisions That Must Not Be Accidentally Reverted
 
@@ -578,9 +587,11 @@ Changes to these decisions require a superseding ADR and corresponding documenta
 
 ## Last Updated
 
-2026-10-07
+2026-11-29
 
-## Phase 3C implementation handoff
+## Historical Phase 3C implementation handoff
+
+The handoff and dated checkpoints below record the status at each execution. The current status appears under [Current Development Stage](#current-development-stage).
 
 Approved Phase 3B head: `9ace3833eccc560a0cecd3075c49edbf01e4f3f5` (`fix: bind playback to readiness cycles`), local/remote verified clean before editing. User authorizes 3A/3B REVIEW PASS. Phase 3C adds SYNC HEARTBEAT/OBSERVATION, bounded monotonic timing and guest-only rate/seek correction without changing host authority or readiness-cycle boundaries. See [PHASE3C_IMPLEMENTATION.md](docs/PHASE3C_IMPLEMENTATION.md) for exact implementation constants, tests, browser evidence and audit status.
 
@@ -801,11 +812,10 @@ and the [sanitized summary](docs/evidence/phase3/2026-11-29-final-usb-cellular-s
 - Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**
 - Phase 2 — G1–G5 PASS over the tested direct path. T1/T2 software PASS. T3/T4 GAP / DEFERRED.
 
-## Phase 3 independent final review approval
+## Historical Phase 3 independent final review approval
 
 The user confirmed **PASS — PHASE 3 PHYSICAL QUALIFICATION APPROVED** for final
 evidence commit `96af2f651e923f359ac7c38b236a590f74bb2ba2`. The review examined the
 source history, frozen thresholds, qualification documents and sanitized
 machine-readable evidence for candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
-The milestone PR is approved to open. The independent milestone PR review and
-merge remain pending. [Review record](docs/PHASE3_QUALIFICATION.md#independent-final-review-approval)
+The review approved opening the milestone PR. PR #5 subsequently merged into `main`. [Review record](docs/PHASE3_QUALIFICATION.md#independent-final-review-approval)

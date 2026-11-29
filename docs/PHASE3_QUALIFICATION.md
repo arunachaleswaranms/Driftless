@@ -2,10 +2,15 @@
 
 3A, 3B, 3C — IMPLEMENTED / REVIEW PASS (user-approved independent reviews).
 3D — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS.
-Phase 3 implementation — COMPLETE.
+Phase 3 — MERGED / CLOSED / PASS.
 Phase 3 exit gate — PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
 Phase 3 software qualification — PASS. Phase 3 physical/network qualification — PASS.
-Phase 3 milestone PR — APPROVED. Phase 3 merge — PENDING.
+[PR #5](https://github.com/arunachaleswaranms/Driftless/pull/5) merged into `main` on
+2026-11-29 at 16:11:26 UTC, at `7bbcb9e62f368cf8b162430fe096679b60450c51`.
+The merge tree matches the approved Phase 3 head
+`fd521b7428aaf271eb33cb875c12af37779ea20f`. Physical qualification applies to
+application candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
+Seven Markdown files and one evidence JSON changed between that candidate and the merge.
 Phase 2 direct-path physical gate — PASSED. Public relay T3/T4 remain GAP / DEFERRED.
 
 ## Independent final review approval
@@ -15,8 +20,7 @@ evidence commit `96af2f651e923f359ac7c38b236a590f74bb2ba2`. The independent
 review examined committed source history, the frozen thresholds, the qualification
 documents and the sanitized machine-readable evidence. The physical findings
 remain tied to application revision `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
-The milestone PR is approved to open. Independent milestone PR review and merge
-remain pending.
+This review approved opening the milestone PR, which subsequently merged as recorded above.
 
 The reviewed [recovery hardening](#post-qualification-recovery-hardening-implementation)
 adds a five-second grace for transient WebRTC disconnects and immediate handling
@@ -27,6 +31,8 @@ and an extended finite mobile resume schedule with the existing authentication a
 live-socket takeover protection. A signaling-only reconnect preserves healthy
 Local Sync. Peer replacement requires fresh Ready and a fresh baseline, with
 fixed-token diagnostics for recovery.
+
+The accepted result is the [2026-11-29 USB cellular requalification](#final-usb-cellular-requalification--2026-11-29). The October findings below describe their original candidates and test conditions.
 
 ## Historical qualification setup
 
@@ -872,7 +878,7 @@ Progressive Watch. No compatibility status changes: all existing Local Sync/prod
 statuses remain unchanged, including Chrome desktop/Android NOT TESTED. Edge,
 Firefox, Safari/iOS and Progressive Watch were not qualified.
 
-## Final verdict and remaining physical actions
+## Historical verdict and remaining physical actions — 2026-10-08
 
 **Phase 3 implementation — COMPLETE / REVIEW PASS.**
 **Phase 3 software qualification — PASS.**

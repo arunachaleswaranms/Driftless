@@ -12,7 +12,7 @@
 
 API presence alone does not change a status. Versions, operating systems, devices, media characteristics, direct/TURN path, and evidence dates must accompany future changes.
 
-Phase 0 used desktop Chrome as its primary controlled software environment. Its spike results are recorded in [Phase 0 evidence](../spikes/phase0/) and do not change the product statuses below. Physical Android, Edge, Firefox, and Safari each require their own qualification; Progressive Watch remains capability-detected even on a browser where Local Sync later passes.
+Phase 0 used desktop Chrome as its primary controlled software environment. Its spike results are recorded in [Phase 0 evidence](../spikes/phase0/) and do not change the product statuses below. Broader physical Android coverage and evidence for Edge, Firefox, and Safari remain open. Progressive Watch requires its own qualification.
 
 ## Target Tiers
 
@@ -50,6 +50,8 @@ Local Sync depends on local-file playback, WebRTC control messaging, timing beha
 | Safari/iOS | `NOT TESTED` | Tier 3 investigation; no feasibility claim. |
 | Other browsers | `NOT TESTED` | Capability detection must fail clearly. |
 
+The [2026-11-29 qualification](PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29) supports the two `PARTIAL` entries for the listed direct-path configurations. Android large-file and lifecycle coverage, public forced relay, and broader browser, device, and network coverage remain open.
+
 ## Progressive Watch Compatibility
 
 Progressive Watch has additional dependencies on binary data-channel behavior, file parsing, transport backpressure, browser storage, MSE, and the exact media structure. It is always runtime-detected, even on a browser where Local Sync is supported.
@@ -81,7 +83,7 @@ MP4 is a container, not a codec guarantee. Browser decoding may vary with operat
 
 The Phase 1 capability report in `apps/web/` shows runtime observations of API presence only. It does not assign or change any status in this document and does not enable or disable a mode.
 
-The Phase 1 exit gate passed on automated development-browser evidence from Playwright Chromium 153 and Google Chrome 154 on macOS, with synthetic local media including an MP4/H.264/AAC file; see [PHASE1_QUALIFICATION.md](PHASE1_QUALIFICATION.md). That is an application-foundation gate, not a compatibility gate. It changes no status in this document: Chrome desktop, like every other combination, remains `NOT TESTED`. Local `<video>` playback of the MP4 fixture is not Progressive Watch evidence for `MP4 / H.264 (AVC) / AAC`.
+The Phase 1 exit gate passed on automated development-browser evidence from Playwright Chromium 153 and Google Chrome 154 on macOS, with synthetic local media including an MP4/H.264/AAC file; see [PHASE1_QUALIFICATION.md](PHASE1_QUALIFICATION.md). That is an application-foundation gate, not a compatibility gate. It changed no compatibility classification at the time. The later Phase 3 evidence supports the Local Sync entries above. Local `<video>` playback of the MP4 fixture is not Progressive Watch evidence for `MP4 / H.264 (AVC) / AAC`.
 
 Before enabling a mode, the client should evaluate the necessary browser APIs, negotiated protocol features, codec declarations, actual media inspection results, storage conditions, and runtime errors. Positive feature detection is necessary but not sufficient; known-bad combinations and measured limitations may still require a safe fallback.
 

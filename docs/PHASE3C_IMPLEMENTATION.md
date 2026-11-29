@@ -1,6 +1,6 @@
 # Phase 3C Implementation Evidence
 
-**IMPLEMENTED / REVIEW PASS — Heartbeat, Clock Estimation, Drift Detection & Correction.** Independent review PASS is approved by the user at `03a19b0e22a13a37f6c4dba20aa7ba187ca134a0`. Phase 3D is QUALIFICATION NOT CLOSED. Phase 3 exit gate is NOT PASSED. Phase 2 physical/network qualification remains DEFERRED / NOT CLOSED; all existing physical debts remain open.
+**IMPLEMENTED / REVIEW PASS — Heartbeat, Clock Estimation, Drift Detection & Correction.** Independent review PASS is approved by the user at `03a19b0e22a13a37f6c4dba20aa7ba187ca134a0`. The status at the 3C handoff is retained below. See the [Phase 3 qualification record](PHASE3_QUALIFICATION.md) for the accepted requalification and merge.
 
 Evidence classification: **AUTOMATED SAME-HOST DEVELOPMENT BROWSER EVIDENCE**. Browser contexts on one development machine, synthetic 8 s MP4/H.264/AAC, real loopback signaling and real RTCPeerConnection/ordered RTCDataChannel. No physical Android, different-network, cellular, TURN, real long-duration or final synchronization-quality qualification.
 
@@ -162,7 +162,7 @@ Production synchronization adds only bounded control JSON on the RTCDataChannel,
 
 No transfer-engine/MSE/OPFS/MP4Box production integration/Progressive Watch/chat/reactions/third participant/server-assisted sync/audio/volume/mute manipulation or variable host speed. The original 3C implementation run included no Phase 3D qualification, physical Android, different-network, cellular, TURN, final acceptable quality, production quality, long-duration exit gate, Phase 3 CLOSED/PASS or independent-review result. The later user-approved 3C review PASS is recorded above.
 
-## Durable status and next step
+## Historical status and next step at the Phase 3C handoff
 
 ```text
 3A — IMPLEMENTED / REVIEW PASS

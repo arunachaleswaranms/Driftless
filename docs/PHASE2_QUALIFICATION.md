@@ -118,7 +118,7 @@ Watch inference or compatibility change. Phase 2 physical/network qualification
 **DEFERRED / NOT CLOSED**, G1–G5 GAP; public TURN T3/T4 **GAP / DEFERRED**, OPEN
 release-level debt. A future DIRECT Phase 3 gate may pass without closing T3/T4.
 
-## Latest attempt — 2026-10-04
+## Historical attempt — 2026-10-04
 
 `QUALIFICATION_SHA` = `3a5922200ab0a77a1dd55d9d911a79a492971874` (`docs: record Phase 2 qualification`), on `phase/2-internet-p2p-foundation`. After fetch, branch selection, and fast-forward-only pull, local and remote HEAD matched this exact SHA and the worktree was clean. No runtime source or repository configuration changed during this attempt.
 
@@ -131,7 +131,7 @@ release-level debt. A future DIRECT Phase 3 gate may pass without closing T3/T4.
 
 The Chrome package also lists a preinstalled system copy, 143.0.7499.192; it is not the active updated application. An Android emulator was present and excluded from qualification evidence. No ADB serial, complete build fingerprint, address, or credential is recorded. The phone's market-name property was empty; the product name above is operator-provided, with the actual model code recorded separately.
 
-### Regression at the latest qualification SHA
+### Regression at the October 4 qualification SHA
 
 macOS 26.6.2, Node.js 26.3.0, npm 11.16.0, from root `npm ci`:
 
@@ -266,7 +266,7 @@ The Phase 2C limitation — a silently dead path is detected by the service only
 
 **TURN qualification blocked — no deployable TURN endpoint/credential source available.** No forced-relay run on real devices or networks was possible.
 
-Supplemental evidence (not real-network evidence; same machine, loopback interface; recorded in [PROJECT_STATE.md](../PROJECT_STATE.md#phase-2d--diagnostics--real-network-closure-implemented--qualification-not-closed)): a loopback pion/turn v4.1.4 server using its TURN REST shared-secret handler — the same scheme coturn's `use-auth-secret` implements — accepted credentials issued by the signaling service. With a relay-only build, two Chromium contexts connected and both diagnostics reported `TURN relay` with relay/relay candidates over UDP. With the normal policy and TURN offered, a direct pair won. A credential derived from a mismatched secret did not connect. pion's authentication hook only looks up the key after checking the username's expiry, so acceptance is shown by the relay-only connection succeeding, and refusal by the mismatched-secret connection failing — not by the hook's counts.
+Supplemental evidence (not real-network evidence; same machine, loopback interface; recorded in [PROJECT_STATE.md](../PROJECT_STATE.md#phase-2d--diagnostics--real-network-closure-implemented--review-pass)): a loopback pion/turn v4.1.4 server using its TURN REST shared-secret handler — the same scheme coturn's `use-auth-secret` implements — accepted credentials issued by the signaling service. With a relay-only build, two Chromium contexts connected and both diagnostics reported `TURN relay` with relay/relay candidates over UDP. With the normal policy and TURN offered, a direct pair won. A credential derived from a mismatched secret did not connect. pion's authentication hook only looks up the key after checking the username's expiry, so acceptance is shown by the relay-only connection succeeding, and refusal by the mismatched-secret connection failing — not by the hook's counts.
 
 ## Defects found
 
@@ -356,6 +356,6 @@ Current blockers as of 2026-10-04 remain blockers to physical/network qualificat
 
 `DEFERRED-PHYSICAL-002` (two real peers on genuinely separate Internet networks, including a physical Android participant, with the selected direct or relay path recorded) is **not satisfied** and remains **OPEN**. `DEFERRED-PHYSICAL-001` and `003`–`007` remain **OPEN**; none was evaluated.
 
-## Current conclusion — 2026-10-04
+## Historical conclusion — 2026-10-04
 
 **Physical/network qualification: DEFERRED / NOT CLOSED.** The physical phone's model, Android, and active Chrome version were obtained. Automated regressions and the Mac exact-build public smoke passed. Actual cellular / Wi-Fi-off establishment, selected path on both real devices, and genuine network recovery remain unobserved (G1–G5 GAP); public forced-relay evidence remains unavailable (T3/T4 GAP / DEFERRED; T1/T2 software PASS). Phase 2 software implementation is **COMPLETE / READY TO MERGE**; its literal physical exit gate is **NOT PASSED**. Phase 3 is **NEXT / NOT STARTED**, and may begin only after the implementation milestone merge. Deferred qualification remains mandatory before final product/release closure.
