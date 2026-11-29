@@ -32,8 +32,8 @@ Phase 2 — Internet P2P Foundation: **MERGED / COMPLETE**.
 
 - Implementation status: **COMPLETE**.
 - Merge status: **MERGED** at `2dd7dea8798bcfc742c8902e853cef69c053eecd` (PR #4).
-- Physical/network qualification: **DEFERRED / NOT CLOSED**.
-- Literal physical exit gate: **NOT PASSED**.
+- Direct cross-network establishment and recovery: **PASS** (G1–G5). Public forced-relay qualification: **GAP / DEFERRED**.
+- Literal direct cross-network physical exit gate: **PASSED** at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
 
 | Part     | Scope                              | Status                           |
 | -------- | ---------------------------------- | -------------------------------- |
@@ -42,13 +42,13 @@ Phase 2 — Internet P2P Foundation: **MERGED / COMPLETE**.
 | Phase 2C | Connection lifecycle & reconnect   | **IMPLEMENTED / REVIEW PASS**    |
 | Phase 2D | Diagnostics / real-network closure | **IMPLEMENTED / REVIEW PASS** |
 
-The latest physical attempt on 2026-10-31 at `778de3a839d468527ad4789ebdc24fda42b06453`, instrumented over USB, established an authenticated DIRECT/DIRECT channel between the Mac on Wi-Fi and the OnePlus on cellular with Wi-Fi OFF (G1–G4 PASS). A genuine cellular interruption was detected but not recovered (G5 FAIL). The 2026-10-11 Wi-Fi attempt passed Q4/Q5. No public TURN was configured or exercised (T3/T4 GAP / DEFERRED; T1/T2 software PASS). See [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md). Earlier automated browser evidence remains same-host development evidence.
+The 2026-11-29 attempt at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` passed G1–G5 on the tested direct path. The 2026-10-31 G5 failure remains recorded in [PHASE2_QUALIFICATION.md](docs/PHASE2_QUALIFICATION.md). T1/T2 are software PASS and public forced-relay T3/T4 remain GAP / DEFERRED.
 
-Phase 3 — Local Sync Mode: **IN PROGRESS / QUALIFICATION NOT CLOSED**. Phase 3A — Media Identity & Readiness Foundation: **IMPLEMENTED / REVIEW PASS**. Phase 3B — Host-Authoritative Playback Controls: **IMPLEMENTED / REVIEW PASS**. Phase 3C — Heartbeat, Drift Detection & Correction: **IMPLEMENTED / REVIEW PASS**. Phase 3D — Qualification & Closure: **RECOVERY HARDENING REVIEW PASS / PRE-QUALIFICATION DEPENDENCY CLEANUP IMPLEMENTED / DEPENDENCY CLEANUP REVIEW PENDING / PHYSICAL QUALIFICATION NOT CLOSED**. Phase 3 exit gate: **NOT PASSED**.
+Phase 3 — Local Sync Mode. Phase 3A — **IMPLEMENTED / REVIEW PASS**. Phase 3B — **IMPLEMENTED / REVIEW PASS**. Phase 3C — **IMPLEMENTED / REVIEW PASS**. Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 software qualification — **PASS**. Phase 3 physical/network qualification — **PASS**. Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
 
 ### Implementation and qualification policy
 
-Phase 2 implementation is merged at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Physical Android, real-network recovery, and public TURN qualification remain deferred project-level qualification debt. Phase 3 implementation may proceed after the Phase 2 implementation milestone is merged, but later product/release closure must not infer those deferred Phase 2 gates as passed. Deferred Phase 2 physical/network qualification remains an open release-level gate and must be revisited before final product qualification.
+Phase 2 implementation is merged at `2dd7dea8798bcfc742c8902e853cef69c053eecd`. Direct physical Android establishment and authenticated cellular recovery passed on the tested device pair. Public forced-relay T3/T4 remain open release-level qualification debt.
 
 ## Current Branch
 
@@ -425,12 +425,12 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Open Deferred Qualification
 
-- Phase 2 physical Android cross-network establishment and selected-path evidence on both real peers passed on 2026-10-31 (G1–G4); genuine-interruption recovery FAILED (G5) and public TURN forced-relay qualification remains open, so Phase 2 physical qualification remains **DEFERRED / NOT CLOSED**. T1/T2 are **PASS — software**; T3/T4 remain **GAP / DEFERRED** because no publicly reachable TURN service was available. The literal physical exit gate is **NOT PASSED**.
-- Physical Android and real external-network qualification remain open under the debt list below. No deferred debt was closed by the software review or PR merge. Phase 2A's Node loopback tests, Phase 2B's and 2C's same-host browser tests, and Phase 2D's same-host tests and one-device public smoke test do not satisfy `DEFERRED-PHYSICAL-002`.
+- Phase 2 direct cross-network G1–G5 passed at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` on 2026-11-29. Public forced-relay T3/T4 remain GAP / DEFERRED. T1/T2 are software PASS.
+- The device and network combinations covered by the remaining physical qualification debts are listed below.
 
 ## Remaining Work
 
-- Phase 3D — Qualification & Closure: **RECOVERY HARDENING REVIEW PASS / PRE-QUALIFICATION DEPENDENCY CLEANUP IMPLEMENTED / DEPENDENCY CLEANUP REVIEW PENDING / PHYSICAL QUALIFICATION NOT CLOSED**; after the dependency cleanup passes review, a new candidate must be frozen and physically requalified. Deferred physical/network qualification remains an open release-level gate.
+- Phase 3D — Qualification & Closure: **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. See the [2026-11-29 USB cellular evidence](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
 - Media transfer and Progressive Watch production implementation remain not started.
 
 ## Evidence Classification Policy
@@ -448,7 +448,7 @@ Automation and emulator evidence may improve confidence but never satisfy a phys
 ## Physical Qualification Debt
 
 - `DEFERRED-PHYSICAL-001 — Spike 0.1 Android Chrome local media qualification`: validate file selection, playback, pause/resume, seeks, lifecycle cleanup, errors, and representative large-file resource behavior on physical Android Chrome. Android architecture risk remains unqualified; final Android support cannot be claimed.
-- `DEFERRED-PHYSICAL-002 — Spike 0.2 Android Chrome and external-network WebRTC qualification` — **OPEN**: validate two real peers on genuinely separate Internet networks, including at least one physical Android participant where applicable, and record selected direct or relay path. Physical OnePlus Nord 5 identified on 2026-10-04 (`CPH2707`, Android 16, Chrome 154.0.8037.92), but cellular / Wi-Fi-off cross-network establishment, selected path, and recovery remain unqualified. Current same-host desktop evidence is not a real-network result.
+- `DEFERRED-PHYSICAL-002 — Spike 0.2 Android Chrome and external-network WebRTC qualification` — **PASS on the tested direct path**. The 2026-11-29 Mac Wi-Fi and OnePlus cellular run established and recovered an authenticated data channel. Public forced-relay evidence remains tracked under T3/T4. See [Phase 2 qualification](docs/PHASE2_QUALIFICATION.md).
 - `DEFERRED-PHYSICAL-003 — Spike 0.3 binary transfer over real external network / Android`: repeat bounded synthetic binary transfer between real peers on genuinely separate Internet networks, including at least one physical Android Chrome participant. Record the selected direct or relay path, the negotiated `maxMessageSize`, integrity, backpressure behavior, association warm-up, receiver/sender memory and CPU, and throughput under real loss and latency. Current evidence comes from headless same-host desktop Chrome and is not a real-network, TURN, or mobile result.
 - `DEFERRED-PHYSICAL-004 — Spike 0.4 Android Chrome OPFS/storage qualification`: on physical Android Chrome, repeat bounded OPFS writes with representative sizes, range and full verification, resume, reload persistence, deletion, and headroom refusal. Also cover:
   - the worker sync-access-handle path;
@@ -778,3 +778,17 @@ Phase 2 — G1 PASS, G2 PASS, G3 PASS, G4 PASS, G5 FAIL
 
 Next: independent GitHub review of the dependency-cleanup commit. Do not freeze a new
 `QUALIFICATION_SHA` or begin physical USB/cellular testing until that review passes.
+
+## Final Phase 3 USB cellular requalification — 2026-11-29
+
+Candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` entered qualification after
+the dependency cleanup and recovery hardening reviews passed. The software and
+physical evidence is in
+[Phase 3 qualification](docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29)
+and the [sanitized summary](docs/evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+
+- Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**
+- Phase 3 software qualification — **PASS**
+- Phase 3 physical/network qualification — **PASS**
+- Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**
+- Phase 2 — G1–G5 PASS over the tested direct path. T1/T2 software PASS. T3/T4 GAP / DEFERRED.

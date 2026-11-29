@@ -1,0 +1,783 @@
+{
+  "date": "2026-11-29",
+  "qualificationSha": "dc439766ebaa8aa2cf337ffea1fc51e2a1209cce",
+  "qualificationParent": "49bf5542c094d69261a03d830f30423d1f225399",
+  "classification": [
+    "PHYSICAL REAL-DEVICE EVIDENCE",
+    "REAL CROSS-NETWORK EVIDENCE",
+    "development qualification deployment"
+  ],
+  "devices": [
+    {
+      "role": "host",
+      "device": "MacBook Pro",
+      "model": "Mac17,2",
+      "macOS": "27.2",
+      "chrome": "158.0.8127.88"
+    },
+    {
+      "role": "guest",
+      "device": "OnePlus Nord 5",
+      "manufacturer": "OnePlus",
+      "model": "CPH2707",
+      "android": "16",
+      "sdk": 36,
+      "chrome": "158.0.8127.92"
+    }
+  ],
+  "instrumentation": {
+    "adb": "USB",
+    "androidChromeCdp": "USB",
+    "androidPackage": "com.android.chrome",
+    "wirelessDebugging": false,
+    "desktopChrome": "dedicated profile",
+    "confirmedWithAndroidWifiOff": true
+  },
+  "topology": {
+    "hostDefault": "Wi-Fi",
+    "guestDefault": "validated cellular",
+    "guestWifi": false,
+    "hotspot": false,
+    "tethered": false
+  },
+  "fixture": {
+    "filename": "synthetic-320x180-35m-h264-aac.mp4",
+    "bytes": 11976311,
+    "sha256": "9947f859790ba110f37f0a02909d0fadaa99885fcda6bfa36c1f0a3c72853a67",
+    "durationSeconds": 2100,
+    "video": "H.264 High / AVC, yuv420p, 320×180, 30 fps",
+    "audio": "AAC-LC, 48 kHz, stereo",
+    "sourceCopiesVerifiedIdentical": true,
+    "browserMetadata": [
+      {
+        "fixtureNameMatches": true,
+        "Browser-reported type": "video/mp4",
+        "Size": "11.4 MiB (11,976,311 bytes)",
+        "Duration": "35:00",
+        "Video dimensions": "320 × 180 pixels",
+        "actualDuration": 2100,
+        "objectUrl": true,
+        "error": null
+      },
+      {
+        "fixtureNameMatches": false,
+        "Browser-reported type": "video/mp4",
+        "Size": "11.4 MiB (11,976,311 bytes)",
+        "Duration": "35:00",
+        "Video dimensions": "320 × 180 pixels",
+        "actualDuration": 2100,
+        "objectUrl": true,
+        "error": null
+      }
+    ]
+  },
+  "deployment": {
+    "httpsWss": true,
+    "signalingMode": "production",
+    "signalingBind": "loopback",
+    "allowedOriginCount": 1,
+    "signalingHeartbeatSeconds": 5,
+    "reviewedDefault": true,
+    "stun": "Google public STUN",
+    "turnConfigured": false,
+    "browserSmoke": [
+      {
+        "https": true,
+        "secure": true,
+        "health": {
+          "status": "ok"
+        },
+        "visible": true,
+        "explicitCrossOriginResources": 0,
+        "plainHttpResources": 0,
+        "probeInstalled": true
+      },
+      {
+        "https": true,
+        "secure": true,
+        "health": {
+          "status": "ok"
+        },
+        "visible": true,
+        "explicitCrossOriginResources": 0,
+        "plainHttpResources": 0,
+        "probeInstalled": true
+      }
+    ]
+  },
+  "selectedPath": [
+    {
+      "Path": "Direct (not relayed)",
+      "Transport": "UDP",
+      "Local candidate type": "srflx",
+      "Remote candidate type": "srflx",
+      "classification": "DIRECT"
+    },
+    {
+      "Path": "Direct (not relayed)",
+      "Transport": "UDP",
+      "Local candidate type": "srflx",
+      "Remote candidate type": "srflx",
+      "classification": "DIRECT"
+    }
+  ],
+  "criteria": {
+    "Q4": "PASS",
+    "Q5": "PASS",
+    "Q6": "PASS",
+    "Q7": "PASS",
+    "Q8": "PASS",
+    "Q9": "PASS",
+    "Q10": "PASS",
+    "Q11": "PASS",
+    "Q12": "PASS",
+    "Q13": "PASS",
+    "Q14": "PASS",
+    "Q15": "PASS",
+    "Q16": "PASS",
+    "Q17": "PASS",
+    "Q18": "PASS",
+    "Q19": "NOT APPLICABLE",
+    "Q20": "PASS"
+  },
+  "q5Scope": "Historical same-LAN PASS, with exact-candidate two-real-device functionality reconfirmed over the mandatory Wi-Fi/cellular topology.",
+  "control": {
+    "initialPausedBaseline": {
+      "elapsedMs": 720.2363330000001,
+      "driftMs": 0,
+      "heartbeat": {
+        "syncSequence": 1,
+        "revision": 1,
+        "mode": "paused",
+        "clockOffsetMs": null,
+        "roundTripMs": null
+      },
+      "authority": 1
+    },
+    "hostAuthoritySendsAtEndOfControls": 6,
+    "guestAuthoritySendsAtEndOfSession": 0,
+    "commands": {
+      "play": {
+        "elapsedMs": 259.99,
+        "driftMs": -177.733
+      },
+      "pause": {
+        "elapsedMs": 81.055,
+        "driftMs": -0.03
+      },
+      "pausedSeek": {
+        "elapsedMs": 58.543,
+        "driftMs": 0
+      },
+      "secondPlay": {
+        "elapsedMs": 46.309,
+        "driftMs": -15.812
+      },
+      "playingSeek": {
+        "elapsedMs": 74.835,
+        "driftMs": -13.969
+      }
+    }
+  },
+  "steady": {
+    "pass": true,
+    "checks": {
+      "samplerThresholds": true,
+      "continuouslyPlaying": true,
+      "hostAlways1x": true,
+      "mediaErrorSamplesZero": true,
+      "topology": true,
+      "noRateLimitFailures": true,
+      "steadyPeerLifetime": true,
+      "noUnexpectedPageErrors": true
+    },
+    "summary": {
+      "state": "PASS",
+      "durationMs": 1800000,
+      "expectedSamples": 1801,
+      "validSamples": 1800,
+      "rejectedSamples": 0,
+      "excludedSamples": 0,
+      "missingSlots": 1,
+      "coveragePercent": 99.94447529150472,
+      "p50Ms": 43.639875000109896,
+      "p95Ms": 47.64587499992922,
+      "p99Ms": 48.963395500322804,
+      "maximumMs": 53.531770999892615,
+      "over250": 0,
+      "over500": 0,
+      "over750": 0,
+      "maximumConsecutiveOver500": 0,
+      "checks": {
+        "duration": true,
+        "coverage": true,
+        "p95": true,
+        "p99": true,
+        "maximum": true,
+        "consecutive": true
+      },
+      "exclusions": []
+    },
+    "completedDurationMs": 1800013.784417,
+    "observedSamples": 1827,
+    "observerWindowFirstStep": 124,
+    "observerWindowLastStep": 1950,
+    "topologyChecks": 30,
+    "startUtc": "2026-11-29T15:12:45+00:00",
+    "endUtc": "2026-11-29T15:42:45.013784+00:00",
+    "peers": [
+      {
+        "freshPeers": 0,
+        "inPlaceRecovered": 0,
+        "sessionsLost": 0,
+        "transientOrPersistentDisconnectedObservations": 0,
+        "connectionTransitions": [],
+        "pathAtEnd": "Direct (not relayed)",
+        "lastPeerLoss": "None",
+        "readyThroughout": true,
+        "visibleThroughout": true,
+        "noNavigation": true,
+        "alertsAtEnd": 0,
+        "maxAlerts": 0,
+        "pageErrors": 0,
+        "newBrowserLogErrors": 0,
+        "mediaErrors": 0,
+        "unhandledRejections": 0,
+        "authoritySends": 0,
+        "startDiagnostic": {
+          "Signaling": "Connected",
+          "Peer connection": "connected",
+          "ICE connection": "connected",
+          "Data channel": "open",
+          "Path": "Direct (not relayed)",
+          "Local candidate type": "srflx",
+          "Remote candidate type": "srflx",
+          "Transport": "UDP",
+          "Negotiation": "1 of 4",
+          "TURN configuration": "Not configured",
+          "ICE transport policy": "All",
+          "Transient disconnects recovered": "0",
+          "Peer sessions lost": "0",
+          "Last peer loss": "None",
+          "Recovery": "Available",
+          "Build": "dc439766ebaa8aa2cf337ffea1fc51e2a1209cce"
+        },
+        "endDiagnostic": {
+          "Signaling": "Connected",
+          "Peer connection": "connected",
+          "ICE connection": "connected",
+          "Data channel": "open",
+          "Path": "Direct (not relayed)",
+          "Local candidate type": "srflx",
+          "Remote candidate type": "srflx",
+          "Transport": "UDP",
+          "Negotiation": "1 of 4",
+          "TURN configuration": "Not configured",
+          "ICE transport policy": "All",
+          "Transient disconnects recovered": "0",
+          "Peer sessions lost": "0",
+          "Last peer loss": "None",
+          "Recovery": "Available",
+          "Build": "dc439766ebaa8aa2cf337ffea1fc51e2a1209cce"
+        }
+      },
+      {
+        "freshPeers": 0,
+        "inPlaceRecovered": 0,
+        "sessionsLost": 0,
+        "transientOrPersistentDisconnectedObservations": 0,
+        "connectionTransitions": [],
+        "pathAtEnd": "Direct (not relayed)",
+        "lastPeerLoss": "None",
+        "readyThroughout": true,
+        "visibleThroughout": true,
+        "noNavigation": true,
+        "alertsAtEnd": 0,
+        "maxAlerts": 0,
+        "pageErrors": 0,
+        "newBrowserLogErrors": 0,
+        "mediaErrors": 0,
+        "unhandledRejections": 0,
+        "authoritySends": 0,
+        "startDiagnostic": {
+          "Signaling": "Connected",
+          "Peer connection": "connected",
+          "ICE connection": "connected",
+          "Data channel": "open",
+          "Path": "Direct (not relayed)",
+          "Local candidate type": "srflx",
+          "Remote candidate type": "srflx",
+          "Transport": "UDP",
+          "Negotiation": "1 of 4",
+          "TURN configuration": "Not configured",
+          "ICE transport policy": "All",
+          "Transient disconnects recovered": "0",
+          "Peer sessions lost": "0",
+          "Last peer loss": "None",
+          "Recovery": "Available",
+          "Build": "dc439766ebaa8aa2cf337ffea1fc51e2a1209cce"
+        },
+        "endDiagnostic": {
+          "Signaling": "Connected",
+          "Peer connection": "connected",
+          "ICE connection": "connected",
+          "Data channel": "open",
+          "Path": "Direct (not relayed)",
+          "Local candidate type": "srflx",
+          "Remote candidate type": "srflx",
+          "Transport": "UDP",
+          "Negotiation": "1 of 4",
+          "TURN configuration": "Not configured",
+          "ICE transport policy": "All",
+          "Transient disconnects recovered": "0",
+          "Peer sessions lost": "0",
+          "Last peer loss": "None",
+          "Recovery": "Available",
+          "Build": "dc439766ebaa8aa2cf337ffea1fc51e2a1209cce"
+        }
+      }
+    ],
+    "rateLimitedEvents": 0
+  },
+  "correction": {
+    "behind": {
+      "state": "PASS",
+      "requestedOffsetMs": -350,
+      "firstWithinMs": 10846.182165999999,
+      "firstDriftMs": -149.87952100019902,
+      "sustainedWithinMs": 11013.358790999999,
+      "rate1AtMs": 13038.370125000001,
+      "rates": [
+        1,
+        1.05
+      ],
+      "hostAlways1": true,
+      "pausedAsExpected": true,
+      "peerUnchanged": true,
+      "guestAuthority": 0,
+      "guestSeekEvents": 1,
+      "hostSeekEvents": 0
+    },
+    "ahead": {
+      "state": "PASS",
+      "requestedOffsetMs": 350,
+      "firstWithinMs": 286.8539579999997,
+      "firstDriftMs": 97.17085450002924,
+      "sustainedWithinMs": 286.8539579999997,
+      "rate1AtMs": 286.8539579999997,
+      "rates": [
+        1
+      ],
+      "hostAlways1": true,
+      "pausedAsExpected": true,
+      "peerUnchanged": true,
+      "guestAuthority": 0,
+      "guestSeekEvents": 1,
+      "hostSeekEvents": 0
+    },
+    "large-behind": {
+      "state": "PASS",
+      "requestedOffsetMs": -1500,
+      "firstWithinMs": 652.4349999999977,
+      "firstDriftMs": -58.64675000007264,
+      "sustainedWithinMs": 2319.276917000003,
+      "rate1AtMs": 6695.539624999998,
+      "rates": [
+        1,
+        1.05
+      ],
+      "hostAlways1": true,
+      "pausedAsExpected": true,
+      "peerUnchanged": true,
+      "guestAuthority": 0,
+      "guestSeekEvents": 2,
+      "hostSeekEvents": 0
+    },
+    "large-ahead": {
+      "state": "PASS",
+      "requestedOffsetMs": 1500,
+      "firstWithinMs": 827.9277079999956,
+      "firstDriftMs": -30.23418749985285,
+      "sustainedWithinMs": 2180.7347909999953,
+      "rate1AtMs": 5944.215916000001,
+      "rates": [
+        1,
+        1.05
+      ],
+      "hostAlways1": true,
+      "pausedAsExpected": true,
+      "peerUnchanged": true,
+      "guestAuthority": 0,
+      "guestSeekEvents": 2,
+      "hostSeekEvents": 0
+    },
+    "paused": {
+      "state": "PASS",
+      "requestedOffsetMs": 500,
+      "firstWithinMs": 190.1605000000127,
+      "firstDriftMs": -0.08600000012665987,
+      "sustainedWithinMs": 190.1605000000127,
+      "rate1AtMs": 190.1605000000127,
+      "rates": [
+        1
+      ],
+      "hostAlways1": true,
+      "pausedAsExpected": true,
+      "peerUnchanged": true,
+      "guestAuthority": 0,
+      "guestSeekEvents": 2,
+      "hostSeekEvents": 0
+    }
+  },
+  "recovery": {
+    "status": "PASS",
+    "lostAtUtc": "2026-11-29T15:44:06.307+00:00",
+    "safeLossAtUtc": "2026-11-29T15:44:18.646+00:00",
+    "restoredAtUtc": "2026-11-29T15:44:21.468+00:00",
+    "connectivityRestoredMonotonicMs": 16651.058,
+    "lossMonotonicMs": 1490.127,
+    "lossSafelyHandledMonotonicMs": 13829.278,
+    "connectivityBasis": "Android validated default cellular network with a successful HTTPS health check over the restored route.",
+    "lossToSafePauseMs": 12339.151,
+    "refusedResumeAttempts": 0,
+    "authenticatedResumeAfterRestorationMs": 1623.541,
+    "freshUsablePeerAfterRestorationMs": 2943.947,
+    "oldHeartbeatStopped": true,
+    "recreatedRoom": false,
+    "diagnosticsBefore": [
+      {
+        "Signaling": "Connected",
+        "Peer connection": "connected",
+        "Data channel": "open",
+        "Path": "Direct (not relayed)",
+        "Negotiation": "1 of 4",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "0",
+        "Last peer loss": "None",
+        "Recovery": "Available"
+      },
+      {
+        "Signaling": "Connected",
+        "Peer connection": "connected",
+        "Data channel": "open",
+        "Path": "Direct (not relayed)",
+        "Negotiation": "1 of 4",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "0",
+        "Last peer loss": "None",
+        "Recovery": "Available"
+      }
+    ],
+    "diagnosticsAtLoss": [
+      {
+        "Signaling": "Connected",
+        "Peer connection": "Not yet",
+        "Data channel": "Not yet",
+        "Path": "Unknown",
+        "Negotiation": "None",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "1",
+        "Last peer loss": "connection_lost (disconnect_timeout, path DIRECT)",
+        "Recovery": "Available"
+      },
+      {
+        "Signaling": "Reconnecting",
+        "Peer connection": "Not yet",
+        "Data channel": "Not yet",
+        "Path": "Unknown",
+        "Negotiation": "None",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "1",
+        "Last peer loss": "connection_lost (disconnect_timeout, path DIRECT)",
+        "Recovery": "Available"
+      }
+    ],
+    "diagnosticsAfter": [
+      {
+        "Signaling": "Connected",
+        "Peer connection": "connected",
+        "Data channel": "open",
+        "Path": "Direct (not relayed)",
+        "Negotiation": "1 of 4",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "1",
+        "Last peer loss": "connection_lost (disconnect_timeout, path DIRECT)",
+        "Recovery": "Available"
+      },
+      {
+        "Signaling": "Connected",
+        "Peer connection": "connected",
+        "Data channel": "open",
+        "Path": "Direct (not relayed)",
+        "Negotiation": "1 of 4",
+        "Transient disconnects recovered": "0",
+        "Peer sessions lost": "1",
+        "Last peer loss": "connection_lost (disconnect_timeout, path DIRECT)",
+        "Recovery": "Available"
+      }
+    ],
+    "signalingEvents": [
+      {
+        "atMonoMs": 7175.59912109375,
+        "event": "transport_error",
+        "detail": "liveness_timeout",
+        "code": null
+      },
+      {
+        "atMonoMs": 7179.59912109375,
+        "event": "participant_disconnected",
+        "detail": null,
+        "code": null
+      },
+      {
+        "atMonoMs": 7180.59912109375,
+        "event": "connection_closed",
+        "detail": null,
+        "code": null
+      },
+      {
+        "atMonoMs": 17791.59912109375,
+        "event": "connection_opened",
+        "detail": null,
+        "code": null
+      },
+      {
+        "atMonoMs": 18146.59912109375,
+        "event": "resume_challenge_issued",
+        "detail": null,
+        "code": null
+      },
+      {
+        "atMonoMs": 18274.59912109375,
+        "event": "participant_resumed",
+        "detail": null,
+        "code": null
+      },
+      {
+        "atMonoMs": 18364.59912109375,
+        "event": "message_rejected",
+        "detail": "negotiation_request",
+        "code": "INVALID_STATE"
+      },
+      {
+        "atMonoMs": 19526.59912109375,
+        "event": "negotiation_established",
+        "detail": null,
+        "code": null
+      }
+    ]
+  },
+  "freshReady": {
+    "status": "PASS",
+    "initialHeartbeat": {
+      "syncSequence": 1,
+      "revision": 1,
+      "mode": "paused",
+      "clockOffsetMs": null,
+      "roundTripMs": null
+    },
+    "bothPausedAndNotReadyAfterRecovery": true,
+    "bothReadySendsFresh": true,
+    "bothStayedPausedUntilExplicitPlay": true,
+    "rawReadyIdsCollected": false,
+    "clockEstimateAlreadyAvailableAtExplicitPlay": true,
+    "freshClockFirstObservedAfterExplicitPlayMs": 33.091,
+    "firstAlignedAfterExplicitPlayMs": 294.547,
+    "maximumAbsoluteDriftMs": 174.252
+  },
+  "noTransfer": {
+    "status": "PASS",
+    "independentLocalSelection": true,
+    "networkCounters": [
+      {
+        "pageErrors": 0,
+        "logErrors": 0,
+        "cspOrMixed": 0,
+        "uploads": 0,
+        "plainHttp": 0,
+        "crossOrigin": 0,
+        "navigations": 0
+      },
+      {
+        "pageErrors": 0,
+        "logErrors": 8,
+        "cspOrMixed": 0,
+        "uploads": 0,
+        "plainHttp": 0,
+        "crossOrigin": 0,
+        "navigations": 0
+      }
+    ],
+    "browserProbes": [
+      {
+        "binary": 0,
+        "signalingPlayback": 0,
+        "privateMetadata": 0,
+        "invalidControl": 0,
+        "maxControlBytes": 563,
+        "authority": 10
+      },
+      {
+        "binary": 0,
+        "signalingPlayback": 0,
+        "privateMetadata": 0,
+        "invalidControl": 0,
+        "maxControlBytes": 506,
+        "authority": 0
+      }
+    ],
+    "transferEngineInUse": false
+  },
+  "privacy": {
+    "status": "PASS",
+    "browserStorage": [
+      {
+        "localStorage": 0,
+        "sessionStorage": 0,
+        "indexedDb": 0,
+        "cacheStorage": 0,
+        "opfsCount": 0,
+        "queryPresent": false,
+        "hashPresent": false,
+        "resourcesExternal": 0,
+        "objectUrlPlayback": true,
+        "endPlayerError": null,
+        "unhandledRejections": 0
+      },
+      {
+        "localStorage": 0,
+        "sessionStorage": 0,
+        "indexedDb": 0,
+        "cacheStorage": 0,
+        "opfsCount": 0,
+        "queryPresent": false,
+        "hashPresent": false,
+        "resourcesExternal": 0,
+        "objectUrlPlayback": true,
+        "endPlayerError": null,
+        "unhandledRejections": 0
+      }
+    ],
+    "setupProbeMediaErrors": [
+      0,
+      1
+    ],
+    "endProbeMediaErrors": [
+      0,
+      1
+    ],
+    "browserLogErrorsDuringInducedOutage": [
+      0,
+      7
+    ]
+  },
+  "phase2": {
+    "G1": "PASS",
+    "G2": "PASS",
+    "G3": "PASS",
+    "G4": "PASS",
+    "G5": "PASS"
+  },
+  "turn": {
+    "T1": "PASS — software",
+    "T2": "PASS — software",
+    "T3": "GAP / DEFERRED",
+    "T4": "GAP / DEFERRED"
+  },
+  "software": {
+    "pre": {
+      "protocol": 315,
+      "syncEngine": 109,
+      "signaling": 222,
+      "web": 500,
+      "workspace": 1146,
+      "qualificationTools": 14,
+      "successful": true
+    },
+    "post": {
+      "protocol": 315,
+      "syncEngine": 109,
+      "signaling": 222,
+      "web": 500,
+      "workspace": 1146,
+      "qualificationTools": 14,
+      "successful": true
+    },
+    "postE2e": {
+      "passed": 76,
+      "failed": 0,
+      "skipped": 0,
+      "workers": 1,
+      "retries": 0,
+      "project": "chromium",
+      "browserVersion": "153.0.8010.12",
+      "playwrightVersion": "1.63.0"
+    }
+  },
+  "audits": {
+    "preFull": {
+      "info": 0,
+      "low": 0,
+      "moderate": 9,
+      "high": 0,
+      "critical": 0,
+      "total": 9
+    },
+    "preProduction": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "postFull": {
+      "info": 0,
+      "low": 0,
+      "moderate": 9,
+      "high": 0,
+      "critical": 0,
+      "total": 9
+    },
+    "postProduction": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "developmentAdvisory": "GHSA-g3hv-75wg-m249 (minimatch through eslint and typescript-eslint)"
+  },
+  "setupNotes": [
+    "The first Android CDP file-selection attempt produced one media error. The native picker supplied a renamed copy with matching bounded full-file identity, size, duration and dimensions. The measured playback and recovery had no media errors.",
+    "The frozen sampler returned 1801 expected slots and 1800 valid observations for 1800 scheduled evaluations. Its reported coverage and missing slot are retained."
+  ],
+  "rawEvidenceSha256": {
+    "smoke.json": "caeece08c8c9e49269d2ad61b0a29f08baaff3c4354b0794d4451e27f3bb32be",
+    "room.json": "c5fc774f8cb28b6ab606ef011fa11d478960f1e293eede4fb9ee13df938a45c7",
+    "controls.json": "ade73a630ccc262a63a87d89cdfbb4abb679d4d7bd6bac1fff8eff23d49cbd2b",
+    "selected-metadata.json": "62327983907dd21a3cafcaa6470fee2a1793d10b95e04417b4669656cd2c4dd3",
+    "observations.ndjson": "aa327a0f32ae497398a229a67c61d4dd9ae165aaf3222d9fd14b451aac5c2235",
+    "topology.log": "6ee3710de32f750ca6d3805ccc2436815cc87376caf8f6335f0398e13c241b89",
+    "steady-summary.json": "3dfd7a5ecfe13de070fc4c950cadfde5c7e8b035964aeb2144dda7a7526ed184",
+    "behind.json": "8fafb0c8b46f9201482ab07f7991b16f09b86ddae4feb3af3869b7af041e4a11",
+    "ahead.json": "4619c0c6d51cd094d7833c978a8f0921e6783e1fbac43906bd832da8bbf7f293",
+    "large-behind.json": "d93d2409091cda65c4fa3381452b533d08094250a10e486ae31be7c2c6d21668",
+    "large-ahead.json": "6ca68c6d0d3cf291b32b485522cbacce8c04acadb183924abaebb777c7116653",
+    "paused.json": "470767a3f12d0deb24db5a9f8f09752703ec949c2cd36ff606a3f7da5be829f2",
+    "recovery.json": "46cc695e0f896e8dad8cd669092e9c5aa2d245099b0798577d4eff6e6b88290d",
+    "fresh-ready.json": "6f0a4589e9f55ebd2808b8e5c422cb80a93ee321f3dcdf533e6dd688f4342f19",
+    "privacy.json": "458319a4fb3766dd0de94011b39e4333f163837cde564f0843fcd39391e9ecf6",
+    "pre-check.log": "720856d6a7f6e1f05e256b8521b8a9cd42af69592bb2ff0124ecf5a70a0bf868",
+    "pre-qualification.log": "dff1b91fbc5aa8548be37cc8fed9fe4d047bc4c9d91b7744fc526d0b8e966cb8",
+    "post-check.log": "43c8e6041ceed55b98349a9f1d7751b861c65a1792ef1f96ccd7113a9402a24c",
+    "post-e2e.log": "e50c96e5cd63cdfb6f015c4b0662b5ddec8452984f7c3ece8486187cfcb37f5e",
+    "pre-audit.json": "11062aefb8205be193ff989a427f150166852babaa8d306ef694f8685c0b7186",
+    "pre-prod-audit.json": "c599714cdb340e762f9c9818363a516cb0d998eec10ba8cc90283d9c7d883fea",
+    "post-audit.json": "11062aefb8205be193ff989a427f150166852babaa8d306ef694f8685c0b7186",
+    "post-prod-audit.json": "c599714cdb340e762f9c9818363a516cb0d998eec10ba8cc90283d9c7d883fea",
+    "phase3-final-cellular-30m.json": "25954a84fafe0ecc8f51205d926592fb5f5bffba76210c30cca705224c4e3d45"
+  },
+  "phase3Gate": "PASSED"
+}

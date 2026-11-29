@@ -2,14 +2,27 @@
 
 ## Status
 
-**NOT CLOSED — the 2026-10-31 USB cellular attempt at `778de3a839d468527ad4789ebdc24fda42b06453` passed G1–G4 across Mac Wi-Fi and Android cellular; G5 FAILED (no recovery after a genuine cellular interruption). Public forced-relay T3/T4 remain GAP / DEFERRED. Earlier attempts are retained below.**
+**The direct cross-network gate passed (G1–G5).** Public forced-relay T3/T4 remain GAP / DEFERRED.
 
-Phase 2 software implementation is **MERGED / COMPLETE / REVIEW PASS** at
-`2dd7dea8798bcfc742c8902e853cef69c053eecd` (PR #4). Physical/network qualification
-remains **DEFERRED / NOT CLOSED**, literal gate **NOT PASSED**. Phase 3 implementation
-is COMPLETE / REVIEW PASS; its physical/network qualification is NOT CLOSED.
-No later software or same-host result closes these release-level gates. Historical
-2026-10-04 and 2026-10-02 attempts below retain their original facts/status snapshots.
+Phase 2 software implementation merged at `2dd7dea8798bcfc742c8902e853cef69c053eecd`
+(PR #4). The historical 2026-10-31 USB cellular G5 FAIL at `778de3a839d468527ad4789ebdc24fda42b06453`
+remains recorded below.
+
+## Direct cellular recovery re-evaluation — 2026-11-29
+
+Frozen candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. Mac Chrome on Wi-Fi and OnePlus Chrome
+on validated cellular were observed via USB ADB and USB Chrome CDP, with Android
+Wi-Fi and tethering off. See the [sanitized physical summary](evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+
+| Gate | State | Evidence |
+| --- | --- | --- |
+| G1 | PASS | HTTPS, health and authenticated WSS on both physical Chrome browsers. |
+| G2 | PASS | Fresh room membership established across Mac Wi-Fi and Android cellular. |
+| G3 | PASS | Both authenticated peers reported the data channel open. |
+| G4 | PASS | Selected path on host/guest was DIRECT / DIRECT (UDP / UDP). |
+| G5 | PASS | The original authenticated membership regained a usable channel 2.944 s after validated cellular restoration. |
+| T1/T2 | PASS — software | Existing qualification. |
+| T3/T4 | GAP / DEFERRED | This deployment used STUN and the selected path was direct. |
 
 ## Physical cellular debt re-evaluation — 2026-10-31
 

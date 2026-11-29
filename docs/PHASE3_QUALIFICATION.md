@@ -1,22 +1,106 @@
 # Phase 3 Local Sync Qualification
 
 3A, 3B, 3C — IMPLEMENTED / REVIEW PASS (user-approved independent reviews).
-3D — RECOVERY HARDENING REVIEW PASS / PRE-QUALIFICATION DEPENDENCY CLEANUP
-IMPLEMENTED / DEPENDENCY CLEANUP REVIEW PENDING / PHYSICAL QUALIFICATION NOT CLOSED.
-Phase 3 exit gate — NOT PASSED.
-Phase 3 software qualification — PASS; physical/network qualification — NOT CLOSED.
-Phase 2 physical/network qualification — DEFERRED / NOT CLOSED.
+3D — QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING.
+Phase 3 exit gate — PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`.
+Phase 3 software qualification — PASS. Phase 3 physical/network qualification — PASS.
+Phase 2 direct-path physical gate — PASSED. Public relay T3/T4 remain GAP / DEFERRED.
 
-Starting local and origin revision, verified clean after fetch/switch/ff-only pull:
+The initial qualification started from a clean local and origin revision
 `03a19b0e22a13a37f6c4dba20aa7ba187ca134a0` (`feat: add heartbeat and drift correction`).
 
-`QUALIFICATION_SHA` = `778de3a839d468527ad4789ebdc24fda42b06453` (`test: prepare Local Sync qualification`).
+The historical qualification candidate was `778de3a839d468527ad4789ebdc24fda42b06453`
+(`test: prepare Local Sync qualification`).
 Thresholds and tooling were committed/pushed before gate measurement. No production,
 test or tooling source changed during collection. The commit
 containing the thresholds and tools is the code candidate; a later documentation-only
 commit records its SHA and results, and is not the tested application revision.
 No product behavior changes are planned. Any fix requires a new committed SHA,
 full regression and requalification of the affected matrix. No PR or merge in 3D.
+
+## Final USB cellular requalification — 2026-11-29
+
+Frozen candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce` is the reviewed
+dependency-cleanup commit with recovery-hardening parent
+`49bf5542c094d69261a03d830f30423d1f225399`. Local and origin matched.
+The detached candidate was clean before and after execution.
+
+**PHYSICAL REAL-DEVICE EVIDENCE / REAL CROSS-NETWORK EVIDENCE.** MacBook Pro
+Mac17,2 with macOS 27.2 and installed Chrome 158.0.8127.88 used Wi-Fi.
+OnePlus Nord 5 CPH2707 with Android 16 / SDK 36 and installed Chrome 158.0.8127.92
+used validated cellular with Wi-Fi, hotspot, tethering and wireless debugging off.
+ADB and Android Chrome CDP used USB. Both browsers displayed the exact build.
+The temporary development qualification deployment used HTTPS/WSS, production-mode
+signaling with a 5 s heartbeat, one exact allowed origin, loopback service and
+runtime STUN. TURN was unconfigured.
+The local copies were 11,976,311 bytes, SHA-256
+`9947f859790ba110f37f0a02909d0fadaa99885fcda6bfa36c1f0a3c72853a67`, 2100 s,
+H.264 High/AVC 320×180 at 30 fps, yuv420p, and AAC-LC stereo at 48 kHz. See the
+[sanitized evidence and raw hashes](evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+
+An initial Android CDP file-selection attempt produced one media error. The native
+picker provided a renamed copy with matching full-file identity, size and metadata.
+The qualifying playback window recorded zero additional media errors.
+
+| Criterion | State | Observation |
+| --- | --- | --- |
+| Q4 | PASS | The Android-selected local fixture played. Copies on the two devices were independently SHA-256 verified. |
+| Q5 | PASS | Two-device functionality reconfirmed over Wi-Fi/cellular. The dated same-LAN smoke is recorded below. |
+| Q6 | PASS | Authenticated room membership and an open data channel on both real devices. |
+| Q7 | PASS | DIRECT / DIRECT, UDP / UDP. |
+| Q8 | PASS | Paused revision-1 baseline in 720.236 ms, 0.000 ms drift. |
+| Q9 | PASS | Play 259.990 ms, Pause 81.055 ms, paused Seek 58.543 ms, playing Seek 74.835 ms. |
+| Q10 | PASS | Drift and steady-state checks are recorded below. |
+| Q11 | PASS | −350 ms converged in 10.846 s and stayed within 150 ms from 11.013 s. Guest reached 1.05× and returned to 1× by 13.038 s. |
+| Q12 | PASS | +350 ms converged in 0.287 s and stayed within 150 ms. Guest stayed at 1×. |
+| Q13 | PASS | Both offsets produced a local hard seek. −1.5 s reached 250 ms in 0.652 s and remained within it from 2.319 s. +1.5 s reached 250 ms in 0.828 s and remained within it from 2.181 s. The guest first reached the threshold at 1× in each direction. |
+| Q14 | PASS | +500 ms converged to within 150 ms in 0.190 s. Both players stayed paused. |
+| Q15 | PASS | The physical sampler and read-only connection observations are recorded below. |
+| Q16 | PASS | Independent object-URL playback with transfer, peer protocol, request and storage counters in the summary. |
+| Q17 | PASS | The same authenticated membership recovered a usable fresh peer 2.944 s after validated cellular restoration. Both pages kept the same navigation. |
+| Q18 | PASS | Both participants explicitly re-readied and stayed paused until host Play. The first heartbeat was PAUSE revision 1, SYNC sequence 1, null offset and RTT. |
+| Q19 | NOT APPLICABLE | Optional signaling-only physical scenario outside this execution. |
+| Q20 | PASS | On both devices, checked application storage, URL query and hash, and browser error counters. |
+
+Both players played continuously for 1,800.014 s. The sampler recorded 1,800
+valid observations, zero rejections and one missing slot against its 1,801-slot
+denominator (99.944% coverage). Absolute p50/p95/p99/max drift was
+43.640 / 47.646 / 48.963 / 53.532 ms. Counts above 250/500/750 ms were 0/0/0.
+The maximum consecutive count above 500 ms was zero. Both peers reported zero
+transient disconnect recoveries, lost sessions and fresh peer replacements.
+Ready stayed active, and there were zero rate-limit events.
+
+The host stayed at 1× during the sampled playback runs. The guest sent
+0 authoritative playback commands.
+Q16 and Q20 observations cover independent object-URL playback, peer message
+counters, upload and cross-origin request counts, and both browsers' final storage
+and error state. Seven guest browser log errors occurred during the induced
+outage. Page exceptions, unhandled rejections and CSP/mixed-content errors were zero.
+
+Both peers reported `disconnect_timeout` on the old DIRECT path 12.339 s after
+the first observed drop in validated cellular. Both players paused at 1×,
+Ready reset and the old heartbeat stopped. The recovery clock started at the
+first observed validated cellular route, corroborated by Android Chrome's HTTPS
+health check. Authenticated resume took 1.624 s and a fresh open channel with
+matching media took 2.944 s. The service recorded zero early resume refusals and
+one `INVALID_STATE` negotiation request before establishment. Both peers
+reported Recovery Available and negotiation 1 of 4 after the channel opened.
+Phase 2 G1–G5 passed on the tested direct path. Public TURN T3/T4 remain GAP / DEFERRED.
+
+The frozen software baseline passed 315 protocol, 109 sync-engine, 222 signaling
+and 500 web tests (1,146 workspace), plus 14 qualification-tool tests. These include
+the disconnect grace, 20 controller and 100 store recoveries, the consecutive
+negotiation bound, mutual establishment, ACK resend, the simulated 11.75 s
+stale-socket recovery and live-socket protection. The post-physical regression
+passed 1,146 workspace tests and 14 qualification-tool tests. Chromium
+153.0.8010.12 passed all 76 tests with one worker, zero failures, zero skips and
+zero retries. Both registry audits reported 9 moderate development findings
+through minimatch and zero high or critical findings. Both production-only
+audits reported zero vulnerabilities.
+
+Phase 3D — **QUALIFICATION PASS / INDEPENDENT FINAL EVIDENCE REVIEW PENDING**. Phase 3 software qualification — **PASS**.
+Phase 3 physical/network qualification — **PASS**.
+Phase 3 exit gate — **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
 
 ## Post-qualification recovery-hardening implementation
 

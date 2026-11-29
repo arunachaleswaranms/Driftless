@@ -39,7 +39,7 @@ See [PHASE3C_IMPLEMENTATION.md](PHASE3C_IMPLEMENTATION.md) for exact results. Br
 - Ten simulated minutes (1200 cycles), zero/one timer, pending/window maxima eight and final zero-timer cleanup. This is fake-time evidence, not ten real playback minutes.
 - Real two-context browser heartbeat/observation/estimate flow, small drift/no seek, behind/ahead rate correction, large local seek, paused alignment, host unaffected, command rate reset, stale Ready-cycle SYNC, fresh peer reset/rebuild, signaling-only preservation, text JSON/no media/no upload/no signaling/no persistence checks. Ten focused repetitions and three consecutive full serial Chromium regressions followed by installed Chrome, retries zero.
 
-Implementation thresholds are provisional and unit tests own exact boundaries. Browser tolerances accommodate HTMLVideoElement timing. Phase 3D has frozen acceptance thresholds and executed the desktop long-duration supplement; physical and real-network qualification remains NOT CLOSED. See [PHASE3_QUALIFICATION.md](PHASE3_QUALIFICATION.md). No Phase 3 exit-gate PASS is recorded here.
+The unit tests cover exact implementation boundaries. The browser tolerances accommodate HTMLVideoElement timing. Phase 3D passed its frozen physical and real-network thresholds on the 2026-11-29 USB cellular run. See [Phase 3 qualification](PHASE3_QUALIFICATION.md).
 
 ## Implemented Phase 3B automated evidence
 
@@ -81,7 +81,12 @@ The automated categories below are not real-network, NAT-traversal, mobile, phys
 - **TURN credential issuance (Node).** A fixed vector computed independently with Python's `hmac` and checked with `openssl dgst -sha1 -hmac`; the credential a TURN server recomputes from the username; different credentials for another participant, time, and secret; expiry in whole seconds capped at the configured lifetime and the room's expiry; STUN-only and empty configurations; no secret or participant ID in what is issued. Controller and loopback WebSocket tests: issuance to a host and a guest on their own connections only; refusal for a connection in no room, after leaving, with a pending resume challenge, and after a refused proof, without consuming the challenge; issuance after an accepted resume; the per-connection bound; and no TURN username, credential, URL, or secret in the logs. Configuration tests for the secret file and inline secret, their mutual exclusion, weak, malformed, and unreadable secrets without echo, URL schemes, and the lifetime bounds; a resume round trip with `RTC_CONFIG` in the built-service smoke test.
 - **Runtime configuration in the browser (jsdom, fakes).** The request only after admission and never while opening or resuming; the host's offer and the guest's answer waiting for the configuration, with the guest's early candidates held; build-time STUN, service STUN, and TURN merged into the peer connection; the bounded wait and connection without TURN; unusable lifetimes; an unrequested `RTC_CONFIG` ignored; a fresh credential fetched before a recovery near expiry; the configuration forgotten with the membership; pending starts and timers dropped; no credential in the room state, diagnostics, or export; the relay policy passed through, and a relay-only session without TURN failing at once within the negotiation bound.
 - **Same-host browser diagnostics (Playwright).** Real browser contexts and real `RTCPeerConnection`s with the local service and no ICE server: the diagnostics' path and candidate types match the browser's own selected pair; one read per side when connected and none during a wait; one more on refresh; one `RTC_CONFIG_REQUEST` per side after admission; no diagnostic content in any signaling frame; a copied summary of exactly the safe fields; the new connection described after peer recovery; and `UNKNOWN` with the room, channel, and signaling untouched when `getStats()` fails. These are same-host pairs; they are not path evidence for any real network.
-### Deferred Phase 2 physical qualification
+### Phase 2 physical qualification
+
+The 2026-11-29 USB cellular run passed G1–G5 and `DEFERRED-PHYSICAL-002` on the
+tested direct path. Public forced-relay T3/T4 remain GAP / DEFERRED.
+
+#### Historical deferred status — 2026-10-04
 
 **DEFERRED / NOT CLOSED:** Two real devices on separate Internet access networks through the public HTTPS/WSS deployment: room creation and join, the data channel and the bidirectional handshake, selected-path evidence (`DIRECT` or `TURN_RELAY`) on both peers, forced-relay establishment and diagnostics through a publicly reachable TURN endpoint (T3/T4), and recovery after a genuine network disruption. Record the exact revision, devices, browser versions, and network categories in [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md). T1/T2 are PASS for software only; T3/T4 remain GAP / DEFERRED because no public TURN service was available. Supplemental loopback pion/turn evidence does not satisfy them.
 
@@ -318,3 +323,16 @@ T3/T4 GAP / DEFERRED. Final regression: 1099 workspace + 14 tool tests, Chromium
 `npm audit --omit=dev` 0, `npm audit` 16 dev-only advisories recorded as debt.
 Software PASS; physical/network NOT CLOSED; Phase 3 exit gate NOT PASSED. See the
 [sanitized summary](evidence/phase3/2026-10-31-usb-cellular-summary.json).
+
+## Final Phase 3D USB cellular requalification — 2026-11-29
+
+Exact candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. The Mac used
+Wi-Fi and the OnePlus used validated cellular. ADB and Android Chrome CDP ran
+over USB. Both peers reported DIRECT. Q10 and Q15 passed with 1,800 valid
+observations and 99.944% coverage. Perturbation, network loss, fresh Ready and
+privacy outcomes are in the
+[sanitized evidence](evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+
+Every mandatory physical criterion passed.
+Phase 3 physical/network qualification **PASS**. Exit gate **PASSED at `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`**.
+Phase 2 G1–G5 PASS over the tested direct path. TURN T1/T2 PASS — software and T3/T4 GAP / DEFERRED.

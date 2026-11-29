@@ -41,9 +41,9 @@ Local Sync depends on local-file playback, WebRTC control messaging, timing beha
 
 | Browser/platform | Status | Notes |
 | --- | --- | --- |
-| Chrome desktop | `NOT TESTED` | Planned Tier 1 validation. |
+| Chrome desktop | `PARTIAL` | Chrome 158.0.8127.88 on Mac17,2 / macOS 27.2. Local Sync over a DIRECT Wi-Fi-to-cellular path, 2026-11-29. |
 | Edge desktop | `NOT TESTED` | Planned Tier 1 validation. |
-| Chrome Android | `NOT TESTED` | Must pass real-device and cross-network gates. |
+| Chrome Android | `PARTIAL` | Chrome 158.0.8127.92 on OnePlus Nord 5 CPH2707 / Android 16. Local Sync over a DIRECT cellular-to-Wi-Fi path, 2026-11-29. |
 | Firefox desktop | `NOT TESTED` | Planned Tier 2 investigation. |
 | Firefox Android | `NOT TESTED` | Planned Tier 2 investigation on a real device. |
 | Safari macOS | `NOT TESTED` | Tier 3 investigation. |
