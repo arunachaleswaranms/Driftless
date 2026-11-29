@@ -60,7 +60,7 @@ These responsibilities remain the accepted target architecture. Current implemen
         └── PeerSession (replaced by a fresh one on failure)
   ```
 
-  When signaling is lost, a connected peer session is kept and an unfinished negotiation is abandoned; a fresh socket authenticates by challenge and proof on a finite schedule, and the controller reconciles with the service's snapshot before sending anything else. When the peer transport fails, the session is discarded and a fresh negotiation, peer connection, and channel replace it — the guest asks, the host offers — up to four negotiations per guest membership. A page reload loses the in-memory resume secret and cannot resume.
+  When signaling is lost, a connected peer session is kept and an unfinished negotiation is abandoned; a fresh socket authenticates by challenge and proof on a finite schedule, and the controller reconciles with the service's snapshot before sending anything else. When the peer transport fails, the session is discarded and a fresh negotiation, peer connection, and channel replace it — the guest asks, the host offers — within a bounded run of negotiations that restarts whenever one is mutually established (Phase 3 recovery hardening, below). A page reload loses the in-memory resume secret and cannot resume.
 
   Phase 2D adds, in the same controller, the runtime ICE configuration and the connection diagnostics:
 
@@ -78,8 +78,83 @@ These responsibilities remain the accepted target architecture. Current implemen
 - In production the client expects the signaling path on its own origin, so a deployment routes `/v1/signaling` to the service behind TLS. The development and preview servers forward the path to a loopback service. The expected deployment topology — TLS reverse proxy, loopback-bound service, coturn — is in [DEPLOYMENT.md](DEPLOYMENT.md); whether one existed for qualification is recorded in [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md).
 - In Phase 2D the service also issues each admitted member its ICE configuration: configured STUN servers, and TURN servers with a short-lived credential it derives from a secret shared with the TURN server ([ADR-0007](adr/0007-ephemeral-turn-credentials.md)). It is not a TURN server and relays no media.
 - `packages/protocol/` gained, in Phase 2C, the session ID, resume secret, challenge, and proof formats, the canonical 76-byte resume proof input (no hashing; each endpoint uses platform crypto), the resume, presence, and recovery messages, and a pure base64url codec.
-- `packages/sync-engine/` and `packages/transfer-engine/` are empty; synchronization and media transfer, including the production Progressive Watch components, are not implemented. Reconnect and peer recovery exist only for signaling and the control data channel. The repository contains no STUN or TURN server; it contains the credential boundary and deployment guidance for one.
+- `packages/sync-engine/` is initialized in Phase 3A for pure media identity/readiness logic. Phase 3B adds pure host-authoritative playback state and revisions; Phase 3C adds bounded clock estimation, projection and pure drift decisions. `packages/transfer-engine/` remains empty; media transfer and production Progressive Watch are not implemented. Reconnect and peer recovery exist only for signaling and the control data channel. The repository contains no STUN or TURN server; it contains the credential boundary and deployment guidance for one.
 - The repository is a root npm workspace (`apps/*`, `packages/*`, `services/*`) with one root lockfile.
+
+## Implemented Phase 3A responsibility split
+
+```text
+App-owned local File + local player metadata
+    → LocalSyncController: File.slice(...).arrayBuffer(), Web Crypto, cancellation
+    → sync-engine: canonical identity construction, pure readiness reducer/effects
+    → PeerSession: shared parser, context binding, sequence, text control channel
+```
+
+`App` lifts the existing media reducer; one input and one File object serve the existing player and Local Sync. The native player's captured object URL is still released on replacement/clear and stale media events remain selection-bound. The player performs no application-level file read; the identity adapter intentionally performs a bounded sequential full-file read.
+
+The engine has no React, DOM, network transport, or persistence. SHA-256 is injected; browser cryptography stays in the adapter. `PeerSession.sendApplicationMessage` supplies session/negotiation/participant context and rejects sends before handshake completion. Application callbacks are validated below React and detached at teardown. `RoomController` binds setup only to the current peer, preserves it on signaling-only recovery, and clears peer evidence/readiness on fresh transport replacement. No transfer engine is involved. Phase 3B adds playback authority below React as described next.
+
+## Implemented Phase 3B responsibility split
+
+```text
+Local Sync readiness
+    ↓
+pure playback authority state (sync-engine)
+    ↓
+host playback controller → PeerSession → driftless-control
+                                           ↓
+                                  guest playback controller
+                                           ↓
+                                     HTMLVideoElement
+```
+
+`PlaybackSyncController` subscribes to readiness, attaches only the current selection's element through a controlled callback, and owns browser preparation/application and UI-facing state. `LocalMediaPlayer` retains File/object URL/media-element ownership. Replacement detaches the old playback attachment synchronously; captured stale callbacks and asynchronous completions cannot affect the new element. React only renders state and dispatches intent.
+
+Host authority is checked in PeerSession outbound and inbound. Playback revisions order domain authority; the existing envelope sequence separately orders one authenticated transport stream. A baseline PAUSE revision 1 activates each Ready cycle. All three commands use the same application rate bucket as setup traffic. Loss of readiness pauses locally without an invalidated authority send; fresh peer recovery requires Ready again. Signaling-only recovery leaves a healthy channel and authority intact.
+
+3B is event-driven only: baseline, Play, Pause, committed Seek, and end-of-media Pause. No timeupdate sends, polling, timing loop, heartbeat, delay compensation, acknowledgements, retries, or replay queue. Volume/mute are local preferences; their native UI is temporarily unavailable during authority. The host stays at 1×; Phase 3C permits only temporary guest correction rates.
+
+## Implemented Phase 3C responsibility split
+
+```text
+host HTMLVideoElement
+    ↓
+authoritative playback snapshot
+    ↓
+SYNC heartbeat → guest monotonic observation → host bounded clock estimator
+    ↓ next heartbeat with prior best estimate
+expected host position in guest clock
+    ↓
+pure drift policy (sync-engine)
+    ↓
+guest-only playbackRate / internal seek correction
+```
+
+`ContinuousSyncController` owns the one host recursive timeout and invokes pure `SyncClock`, projection and drift policy. `PlaybackSyncController` retains discrete authority, browser media ownership checks and suppressed internal seeks. LocalSyncController routes SYNC separately from readiness and playback commands. React renders fixed conservative text and accessible host intent controls; it owns no timing logic or 2 Hz live announcements. The injectable browser boundary supplies rounded performance.now(), setTimeout and clearTimeout. Pure engine code reads only supplied numbers.
+
+The same authenticated peer channel carries setup, command and SYNC traffic under unchanged size/rate bounds. Signaling is uninvolved. Four activation IDs guard the cycle before clock/revision logic; equal revision/mode is mandatory for correction, and SYNC never establishes or repairs authority. Observations influence only the estimate returned to that guest, never host media or Ready state. Timer callbacks use generation ownership; activation/element/channel loss resets the bounded state and restores guest 1×. Signaling-only reconnect preserves the healthy sync plane. No transfer engine, persistence or external dependency. See [3C implementation evidence](PHASE3C_IMPLEMENTATION.md).
+
+## Implemented Phase 3 recovery hardening
+
+The 2026-10-31 USB cellular qualification ran Local Sync between a Mac on Wi-Fi and an Android phone on cellular over a DIRECT peer path. Drift stayed far inside every bound, but the peer transport failed spontaneously three times, using the then lifetime budget of four negotiations, so the intentional cellular interruption could not be recovered; and the phone's authenticated signaling resume was refused while the service still held its dead socket, until the browser's retry schedule ran out. The evidence shows that the transport failed, not why; nothing here claims a cause for the mobile path drops. Recovery is hardened at three independent layers:
+
+```text
+signaling liveness       service WebSocket pings (5 s) → dead socket unbound within 10 s → grace starts
+                         browser resume schedule (59.75 s, SESSION_UNAVAILABLE retryable) → authenticated resume
+peer transport recovery  RTCPeerConnection `disconnected` → 5 s grace in PeerSession → same session continues
+                         persistent disconnect / `failed` / channel closed → fresh PeerSession, fresh negotiation
+                         fresh session `connected` (authenticated handshake) → both report RTC_ESTABLISHED
+                         → service restarts the bounded run of negotiations without establishment
+Local Sync heartbeat     SYNC on the peer data channel (500 ms), unchanged and independent of both
+```
+
+- **Transient disconnect, in place.** `PeerSession` gives a `disconnected` connection `PEER_DISCONNECT_GRACE_MS` (5 s) through one injected one-shot timer (the same `Timers` interface the controller uses). A return to `connected` cancels it; the session, negotiation, channel, handshake, Ready cycle, playback revision, and SYNC heartbeat all continue, and nothing is sent on signaling. The timer is cancelled on recovery, failure, channel close or error, owner close, teardown, and replacement, and a captured callback checks both its own identity and the connection it was armed for, so a stale one is powerless. `failed`, a closed connection, and a closed or failed control channel are not delayed. There is no ICE restart and no renegotiation inside a session.
+- **Persistent failure, fresh session.** A disconnect that outlasts the grace fails the session once as `connection_lost` (with the fixed detail `disconnect_timeout`), and the existing fresh-peer recovery follows: Local Sync deactivates, both players pause, guest correction returns to 1×, Ready resets, matching media is reannounced, explicit Ready is required, a new PAUSE revision 1 baseline and SYNC sequence 1 with no clock estimate follow, and explicit host Play is required.
+- **Consecutive, not lifetime, budget.** The service counts negotiations started since both participants last reported one established, at most `MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT` (4). Each participant reports its own current session with `RTC_ESTABLISHED` once that session is Driftless `connected` (both `PEER_HELLO` and `PEER_READY` crossed the authenticated channel), and resends an unacknowledged report after each signaling resume while that session survives. When both roles' reports for the active negotiation are recorded, the count restarts at 1, so a long-lived room can recover indefinitely while a run of failed recoveries is still refused after four. The service keeps only a fixed-size ring of recent negotiation IDs and two establishment flags for the active negotiation; the browser mirrors the count only to stop where the service would refuse, and follows any recovery offer the service relays. Establishment reporting is recovery accounting only and never touches Local Sync state.
+- **Stale mobile sockets.** The service's default ping interval is 5 s, so a silently dead socket is unbound within two intervals, and only then does the reconnect grace start. The browser's resume schedule (0, 0.25, 0.5, 1, 2 s, then 4 s steps; 19 attempts, 59.75 s of delays, each attempt bounded at 5 s) treats `SESSION_UNAVAILABLE` as retryable while it lasts. A live, responsive binding is never taken over, even with a valid resume proof.
+- **Diagnostics.** Browser-local fixed tokens and counts per membership: transient disconnects recovered in place, peer sessions lost, the last loss (`PeerFailure` plus `disconnect_timeout` / `failed` / `closed`), the last lost session's path class (DIRECT, TURN_RELAY, UNKNOWN), and whether recovery stopped at its bound. No candidate, address, SDP, filename, or browser error text.
+
+Signaling-only loss is unchanged: a healthy data channel keeps Local Sync, playback, Ready identities, revision, and SYNC running while signaling resumes. This is implementation and automated evidence only; physical requalification is pending ([PHASE3_QUALIFICATION.md](PHASE3_QUALIFICATION.md)).
 
 ## Web Client Components
 
@@ -178,7 +253,7 @@ The choice has costs: connectivity variability, TURN exposure, browser constrain
 | Signaling service unavailable | Existing peer sessions may continue where possible; new negotiation and reconnect are unavailable. Do not route media through signaling as a workaround. (Phase 2C: a working data channel survives a signaling outage while the browser resumes on a bounded schedule; a service restart cannot be resumed, and the browser ends the room after its schedule.) |
 | Direct connection fails | Attempt configured TURN fallback; report whether relay is used. (Phase 2D: TURN servers from the service's configuration are offered to every peer connection with ICE policy `all`; diagnostics report the selected path.) |
 | TURN unavailable or unaffordable | Fail connection or Progressive Watch clearly; do not claim P2P succeeded. |
-| Peer disconnects temporarily | Preserve bounded resumable state, renegotiate as needed, and reconcile authority before resuming. (Phase 2C: signaling membership is held for a bounded grace period and resumed by proof; a failed transport is replaced by a fresh negotiation; both reconcile with the service's snapshot.) |
+| Peer disconnects temporarily | Preserve bounded resumable state, renegotiate as needed, and reconcile authority before resuming. (Phase 2C: signaling membership is held for a bounded grace period and resumed by proof; a failed transport is replaced by a fresh negotiation; both reconcile with the service's snapshot. Phase 3 recovery hardening: a `disconnected` peer connection is given a 5-second grace in place, and the negotiation budget restarts after every mutually established session.) |
 | Host disconnects permanently | Pause safely and follow a later-defined host-disconnect policy; do not invent authority. |
 | Local files do not match | Block synchronized start for Local Sync and present mismatch details that do not disclose paths. |
 | Unsupported media or codec | Reject Progressive Watch before transfer where possible and retain Local Sync as an independent option. |
@@ -192,4 +267,4 @@ The choice has costs: connectivity variability, TURN exposure, browser constrain
 
 ## Unresolved Design Areas
 
-Phase 0 supplied controlled desktop evidence for fragmentation, bounded data-channel transfer, MSE, OPFS, and parts of multi-GB resource behavior; see the [Phase 0 results](../spikes/phase0/). Physical Android, real-network/TURN behavior, broad browser compatibility, fingerprinting, reconnect behavior on real networks, and production parameter choices still need evidence. These choices are intentionally not frozen here.
+Phase 0 supplied controlled desktop evidence for fragmentation, bounded data-channel transfer, MSE, OPFS, and parts of multi-GB resource behavior; see the [Phase 0 results](../spikes/phase0/). Physical Android, real-network/TURN behavior, broad browser compatibility, physical-device fingerprinting cost, reconnect behavior on real networks, and production parameter choices still need evidence. These choices are intentionally not frozen here.

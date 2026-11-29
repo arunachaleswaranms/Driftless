@@ -4,6 +4,7 @@ import { classifyMediaError, type LocalMediaErrorKind } from './mediaError.ts';
 
 interface LocalMediaPlayerProps {
   file: File;
+  onVideoElement?: (video: HTMLVideoElement | null) => void;
   hidden: boolean;
   onMetadataLoaded: (metadata: MediaMetadata) => void;
   onDurationChanged: (duration: number) => void;
@@ -11,9 +12,9 @@ interface LocalMediaPlayerProps {
 }
 
 /**
- * A native video element playing one local file. The file is never read by
- * the application: it is bound through an object URL, and the browser's media
- * stack reads and decodes it on demand.
+ * A native video element playing one local file through an object URL. This
+ * player performs no application-level file read; the browser media stack
+ * decodes on demand. Local Sync separately reads bounded identity chunks.
  *
  * Mount one instance per selection (keyed by selection id). The instance owns
  * its object URL from creation to revocation, so a replacement or clear always
@@ -22,6 +23,7 @@ interface LocalMediaPlayerProps {
  */
 export function LocalMediaPlayer({
   file,
+  onVideoElement,
   hidden,
   onMetadataLoaded,
   onDurationChanged,
@@ -47,6 +49,13 @@ export function LocalMediaPlayer({
       URL.revokeObjectURL(objectUrl);
     };
   }, [file]);
+
+  useEffect(() => {
+    onVideoElement?.(videoRef.current);
+    return () => {
+      onVideoElement?.(null);
+    };
+  }, [onVideoElement]);
 
   function handleLoadedMetadata(event: SyntheticEvent<HTMLVideoElement>) {
     const video = event.currentTarget;

@@ -1,4 +1,6 @@
 import {
+  type ApplicationBody,
+  type ApplicationMessage,
   MAX_ICE_CANDIDATES_PER_NEGOTIATION,
   PEER_CONTROL_CHANNEL_LABEL,
   PROTOCOL_VERSION,
@@ -15,6 +17,7 @@ import {
   type SessionId,
 } from '@driftless/protocol';
 import type { StatsReportLike } from './connectionStats.ts';
+import { browserTimers, type Cancel, type Timers } from './reconnectSchedule.ts';
 import { offersTurn } from './rtcConfig.ts';
 
 /** The part of `RTCPeerConnection` a peer session uses. */
@@ -81,7 +84,10 @@ export type PeerFailure =
   | 'negotiation_failed'
   /** ICE or DTLS failed before the channel became usable. */
   | 'connection_failed'
-  /** An established connection disconnected, failed, or closed. */
+  /**
+   * An established connection failed or closed, or stayed disconnected for
+   * longer than PEER_DISCONNECT_GRACE_MS.
+   */
   | 'connection_lost'
   /** The control channel closed or reported an error. */
   | 'channel_closed'
@@ -89,12 +95,36 @@ export type PeerFailure =
   | 'unexpected_channel'
   /** The peer sent an invalid, unexpected, or mismatched peer message. */
   | 'peer_protocol'
+  /** Valid application traffic exceeded this session's receiver-local rate bound. */
+  | 'application_rate_limit'
   /** The peer sent more candidates than the bounds allow. */
   | 'candidate_limit'
   /** A negotiation message could not be handed to signaling. */
   | 'signaling_unavailable'
   /** The ICE policy allows only TURN relay, and no TURN server was available. */
   | 'relay_unavailable';
+
+/**
+ * What the browser reported when a `connection_failed` or `connection_lost`
+ * session ended, for diagnostics. Fixed tokens.
+ *
+ * - `disconnect_timeout`: `disconnected` for the whole grace period.
+ * - `failed`: the connection state became `failed`.
+ * - `closed`: the connection state became `closed` without the owner closing it.
+ */
+export type ConnectionLossCause = 'disconnect_timeout' | 'failed' | 'closed';
+
+/**
+ * How long a connection may stay `disconnected` before the session fails.
+ * A `disconnected` connection is not necessarily lost: ICE may find its way
+ * back, as mobile and changing networks often do, and the same session then
+ * continues untouched. `failed`, a closed connection, and a closed or failed
+ * control channel are never waited for. Provisional.
+ */
+export const PEER_DISCONNECT_GRACE_MS = 5000;
+
+/** One-shot timers for the disconnect grace, injectable so tests drive time. */
+export type PeerTimers = Timers;
 
 /** Browser-reported states of a live session, for diagnostics. */
 export interface PeerObservation {
@@ -110,7 +140,12 @@ export interface PeerObservation {
 export const MAX_QUEUED_REMOTE_CANDIDATES = MAX_ICE_CANDIDATES_PER_NEGOTIATION;
 export const MAX_QUEUED_REMOTE_CANDIDATE_BYTES = 16_384;
 
+/** Provisional inbound abuse protection, not a product throughput guarantee. */
+export const PEER_APPLICATION_RATE_BURST = 32;
+export const PEER_APPLICATION_RATE_PER_SECOND = 8;
+
 export interface PeerSessionOptions {
+  readonly onApplicationMessage?: (body: ApplicationBody) => void;
   readonly role: ParticipantRole;
   /** The room session both participants belong to; bound into the handshake. */
   readonly sessionId: SessionId;
@@ -131,10 +166,26 @@ export interface PeerSessionOptions {
   readonly createPeerConnection: CreatePeerConnection;
   /** Hands one negotiation message to signaling; false if it could not be sent. */
   readonly signal: (body: NegotiationBody) => boolean;
-  /** Wall clock for the diagnostic `sentAt` field of peer messages. */
+  /** Local millisecond clock for diagnostic `sentAt` and inbound application admission. */
   readonly clock: () => number;
-  /** Called on every state change except `closed`, which only the owner causes. */
-  readonly onStateChange: (state: PeerSessionState, failure?: PeerFailure) => void;
+  /**
+   * Called on every state change except `closed`, which only the owner
+   * causes. A failure of the connection itself also says what the browser
+   * reported.
+   */
+  readonly onStateChange: (
+    state: PeerSessionState,
+    failure?: PeerFailure,
+    cause?: ConnectionLossCause,
+  ) => void;
+  /**
+   * Called when the connection came back to `connected` within the
+   * disconnect grace: the same session, channel, and handshake continue.
+   * Diagnostic only.
+   */
+  readonly onDisconnectRecovered?: () => void;
+  /** The disconnect grace timer; the browser's by default. */
+  readonly timers?: PeerTimers;
 }
 
 /**
@@ -148,10 +199,13 @@ export interface PeerSessionOptions {
  * enough.
  *
  * Every asynchronous continuation and event handler checks that the session
- * is still live, and teardown detaches every handler, so a late callback from
- * a closed session can never act. A session is never repaired: there is no
- * ICE restart or renegotiation within it, and a failure tears it down and
- * reports once. Recovery is the owner's decision and always uses a fresh
+ * is still live, and teardown detaches every handler and cancels its timer,
+ * so a late callback from a closed session can never act. A session is never
+ * repaired: there is no ICE restart or renegotiation within it. A connection
+ * that reports `disconnected` is given PEER_DISCONNECT_GRACE_MS to return to
+ * `connected` by itself, and the session continues unchanged if it does; any
+ * other loss, or a disconnect that outlasts the grace, tears the session down
+ * and reports once. Recovery is the owner's decision and always uses a fresh
  * session, with a fresh connection, negotiation ID, channel, and handshake.
  *
  * Once connected, a session needs no signaling: a late candidate that
@@ -159,7 +213,10 @@ export interface PeerSessionOptions {
  */
 export class PeerSession {
   readonly #options: PeerSessionOptions;
+  readonly #timers: PeerTimers;
   #state: PeerSessionState = 'negotiating';
+  /** The one pending disconnect grace timer, while the connection is `disconnected`. */
+  #disconnectGrace: Cancel | undefined;
   #connection: PeerConnectionLike | undefined;
   #channel: DataChannelLike | undefined;
 
@@ -180,9 +237,52 @@ export class PeerSession {
   #helloSent = false;
   #helloReceived = false;
   #readyReceived = false;
+  #applicationCallback: ((body: ApplicationBody) => void) | undefined;
+  #applicationTokens = PEER_APPLICATION_RATE_BURST;
+  #applicationLastRefill: number;
 
   constructor(options: PeerSessionOptions) {
     this.#options = options;
+    this.#timers = options.timers ?? browserTimers;
+    this.#applicationCallback = options.onApplicationMessage;
+    this.#applicationLastRefill = options.clock();
+  }
+
+  /** Only this boundary writes application JSON to the channel. */
+  sendApplicationMessage(body: ApplicationBody): boolean {
+    if (this.#options.role !== 'host' && ['PLAY', 'PAUSE', 'SEEK'].includes(body.type))
+      return false;
+    if (
+      body.type === 'SYNC' &&
+      (body.payload.phase === 'HEARTBEAT'
+        ? this.#options.role !== 'host'
+        : this.#options.role !== 'guest')
+    )
+      return false;
+    if (this.#state !== 'connected' || this.#channel?.readyState !== 'open') return false;
+    const message = {
+      protocolVersion: PROTOCOL_VERSION,
+      type: body.type,
+      sequence: this.#nextPeerSequence,
+      sentAt: this.#options.clock(),
+      payload: {
+        ...body.payload,
+        sessionId: this.#options.sessionId,
+        negotiationId: this.#options.negotiationId,
+        senderId: this.#options.localParticipantId,
+        recipientId: this.#options.remoteParticipantId,
+      },
+    } as ApplicationMessage;
+    const text = serializeMessage(message);
+    if (!parsePeerMessage(text).ok) return false;
+    this.#nextPeerSequence += 1;
+    try {
+      this.#channel.send(text);
+      return true;
+    } catch {
+      this.#fail('channel_closed');
+      return false;
+    }
   }
 
   get state(): PeerSessionState {
@@ -382,7 +482,9 @@ export class PeerSession {
       if (this.#owns(connection)) this.#localCandidate(event.candidate);
     };
     connection.onconnectionstatechange = () => {
-      if (this.#owns(connection)) this.#connectionStateChanged(connection.connectionState);
+      if (this.#owns(connection)) {
+        this.#connectionStateChanged(connection, connection.connectionState);
+      }
     };
     connection.ondatachannel = (event) => {
       if (this.#owns(connection)) this.#remoteChannel(event.channel);
@@ -464,11 +566,49 @@ export class PeerSession {
     return false;
   }
 
-  #connectionStateChanged(state: RTCPeerConnectionState): void {
-    if (state === 'disconnected' || state === 'failed' || state === 'closed') {
-      // No ICE restart: any loss ends this session; recovery uses a new one.
-      this.#fail(this.#state === 'connected' ? 'connection_lost' : 'connection_failed');
+  /**
+   * `disconnected` may be transient, so it starts one grace timer; a return
+   * to `connected` before it fires cancels it and keeps everything. `failed`
+   * and `closed` end the session at once. No ICE restart: a session that is
+   * lost stays lost, and recovery uses a new one.
+   */
+  #connectionStateChanged(connection: PeerConnectionLike, state: RTCPeerConnectionState): void {
+    switch (state) {
+      case 'disconnected': {
+        if (this.#disconnectGrace !== undefined) return;
+        const grace: Cancel = this.#timers.schedule(PEER_DISCONNECT_GRACE_MS, () => {
+          // Powerless once cancelled, replaced, or the session is over.
+          if (this.#disconnectGrace !== grace || !this.#owns(connection)) return;
+          this.#disconnectGrace = undefined;
+          this.#connectionLost('disconnect_timeout');
+        });
+        this.#disconnectGrace = grace;
+        return;
+      }
+      case 'failed':
+      case 'closed':
+        this.#connectionLost(state);
+        return;
+      case 'connected':
+        if (this.#disconnectGrace === undefined) return;
+        this.#cancelDisconnectGrace();
+        this.#options.onDisconnectRecovered?.();
+        return;
+      case 'new':
+      case 'connecting':
+        // Still on its way back, or not yet there: a pending grace keeps running.
+        return;
     }
+  }
+
+  #connectionLost(cause: ConnectionLossCause): void {
+    this.#fail(this.#state === 'connected' ? 'connection_lost' : 'connection_failed', cause);
+  }
+
+  #cancelDisconnectGrace(): void {
+    const cancel = this.#disconnectGrace;
+    this.#disconnectGrace = undefined;
+    cancel?.();
   }
 
   /** Guest: accepts exactly one channel, the expected control channel. */
@@ -524,7 +664,7 @@ export class PeerSession {
     this.#sendPeer('PEER_HELLO');
   }
 
-  #sendPeer(type: PeerMessage['type']): void {
+  #sendPeer(type: 'PEER_HELLO' | 'PEER_READY'): void {
     const message: PeerMessage = {
       protocolVersion: PROTOCOL_VERSION,
       type,
@@ -573,6 +713,131 @@ export class PeerSession {
     }
     this.#lastPeerSequence = message.sequence;
 
+    if (message.type !== 'PEER_HELLO' && message.type !== 'PEER_READY') {
+      if (this.#state !== 'connected') {
+        this.#fail('peer_protocol');
+        return;
+      }
+      if (this.#options.role === 'host' && ['PLAY', 'PAUSE', 'SEEK'].includes(message.type)) {
+        this.#fail('peer_protocol');
+        return;
+      }
+      if (
+        message.type === 'SYNC' &&
+        (message.payload.phase === 'HEARTBEAT'
+          ? this.#options.role !== 'guest'
+          : this.#options.role !== 'host')
+      ) {
+        this.#fail('peer_protocol');
+        return;
+      }
+      if (!this.#admitApplicationMessage()) {
+        this.#fail('application_rate_limit');
+        return;
+      }
+      // The context is checked above; upward consumers receive only domain fields.
+      // Explicit projection keeps the application API context-free.
+      switch (message.type) {
+        case 'SYNC': {
+          const p = message.payload;
+          const common = {
+            localSelectionId: p.localSelectionId,
+            remoteSelectionId: p.remoteSelectionId,
+            localReadinessId: p.localReadinessId,
+            remoteReadinessId: p.remoteReadinessId,
+            syncSequence: p.syncSequence,
+          };
+          const payload =
+            p.phase === 'OBSERVATION'
+              ? {
+                  ...common,
+                  phase: 'OBSERVATION' as const,
+                  guestReceivedAtMs: p.guestReceivedAtMs,
+                  guestSentAtMs: p.guestSentAtMs,
+                }
+              : {
+                  ...common,
+                  phase: 'HEARTBEAT' as const,
+                  revision: p.revision,
+                  mode: p.mode,
+                  positionMs: p.positionMs,
+                  capturedAtMs: p.capturedAtMs,
+                  ...(p.clockOffsetMs === null
+                    ? { clockOffsetMs: null, roundTripMs: null }
+                    : { clockOffsetMs: p.clockOffsetMs, roundTripMs: p.roundTripMs }),
+                };
+          this.#applicationCallback?.({ type: 'SYNC', payload });
+          break;
+        }
+        case 'PLAY':
+        case 'PAUSE':
+        case 'SEEK':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              localSelectionId: message.payload.localSelectionId,
+              remoteSelectionId: message.payload.remoteSelectionId,
+              localReadinessId: message.payload.localReadinessId,
+              remoteReadinessId: message.payload.remoteReadinessId,
+              revision: message.payload.revision,
+              positionMs: message.payload.positionMs,
+            },
+          });
+          break;
+        case 'MEDIA_INFO':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              selectionId: message.payload.selectionId,
+              fingerprintVersion: message.payload.fingerprintVersion,
+              fingerprint: message.payload.fingerprint,
+              byteLength: message.payload.byteLength,
+            },
+          });
+          break;
+        case 'READY':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              localSelectionId: message.payload.localSelectionId,
+              remoteSelectionId: message.payload.remoteSelectionId,
+              fingerprint: message.payload.fingerprint,
+              readinessId: message.payload.readinessId,
+            },
+          });
+          break;
+        case 'MEDIA_MATCH':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              localSelectionId: message.payload.localSelectionId,
+              remoteSelectionId: message.payload.remoteSelectionId,
+              fingerprint: message.payload.fingerprint,
+            },
+          });
+          break;
+        case 'MEDIA_MISMATCH':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              localSelectionId: message.payload.localSelectionId,
+              remoteSelectionId: message.payload.remoteSelectionId,
+              reason: message.payload.reason,
+            },
+          });
+          break;
+        case 'NOT_READY':
+          this.#applicationCallback?.({
+            type: message.type,
+            payload: {
+              localSelectionId: message.payload.localSelectionId,
+              reason: message.payload.reason,
+            },
+          });
+          break;
+      }
+      return;
+    }
     if (message.type === 'PEER_HELLO') {
       if (this.#helloReceived) {
         this.#fail('peer_protocol');
@@ -591,21 +856,39 @@ export class PeerSession {
     if (this.#live && this.#helloReceived && this.#readyReceived) this.#setState('connected');
   }
 
+  /** Constant-space lazy refill, using only receiver time; handshake traffic is excluded. */
+  #admitApplicationMessage(): boolean {
+    // Keep a high-water timestamp: a backwards clock grants no refill, including
+    // when it catches up. Identical timestamps likewise grant nothing.
+    const now = Math.max(this.#applicationLastRefill, this.#options.clock());
+    const elapsed = now - this.#applicationLastRefill;
+    this.#applicationTokens = Math.min(
+      PEER_APPLICATION_RATE_BURST,
+      this.#applicationTokens + (elapsed * PEER_APPLICATION_RATE_PER_SECOND) / 1000,
+    );
+    this.#applicationLastRefill = now;
+    if (this.#applicationTokens < 1) return false;
+    this.#applicationTokens -= 1;
+    return true;
+  }
+
   #setState(state: 'connecting' | 'connected'): void {
     if (!this.#live || this.#state === state || this.#state === 'connected') return;
     this.#state = state;
     this.#options.onStateChange(state);
   }
 
-  #fail(failure: PeerFailure): void {
+  #fail(failure: PeerFailure, cause?: ConnectionLossCause): void {
     if (!this.#live) return;
     this.#state = 'failed';
     this.#teardown();
-    this.#options.onStateChange('failed', failure);
+    this.#options.onStateChange('failed', failure, cause);
   }
 
-  /** Closes the channel and connection, detaches every handler, and drops queues. */
+  /** Closes the channel and connection, detaches every handler, cancels the timer, and drops queues. */
   #teardown(): void {
+    this.#cancelDisconnectGrace();
+    this.#applicationCallback = undefined;
     const channel = this.#channel;
     const connection = this.#connection;
     this.#channel = undefined;

@@ -191,6 +191,11 @@ export class FakeDataChannel {
     this.onclose?.call(this.asChannel(), new Event('close'));
   }
 
+  /** The browser reports an error on the channel. */
+  error(): void {
+    this.onerror?.call(this.asChannel(), new Event('error') as RTCErrorEvent);
+  }
+
   asChannel(): RTCDataChannel {
     return this as unknown as RTCDataChannel;
   }
@@ -383,8 +388,8 @@ export function remoteCandidate(index: number): IceCandidate {
 
 /** A peer message as the other browser would send it. */
 export function peerMessage(
-  type: PeerMessage['type'],
-  payload: PeerMessage['payload'],
+  type: 'PEER_HELLO' | 'PEER_READY',
+  payload: import('@driftless/protocol').PeerHandshakePayload,
   sequence: number,
 ): string {
   return serializeMessage({

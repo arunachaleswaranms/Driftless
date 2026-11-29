@@ -1,4 +1,8 @@
+import { readinessId } from '../../test/playback.ts';
 import {
+  type ApplicationBody,
+  type MediaFingerprint,
+  type MediaSelectionId,
   PEER_CONTROL_CHANNEL_LABEL,
   type InviteSecret,
   type NegotiationId,
@@ -21,6 +25,8 @@ import {
 import type { IceServersResult } from './iceServers.ts';
 import { RoomController, type RoomState } from './roomController.ts';
 import type { SignalingUrlResult } from './signalingUrl.ts';
+import { PEER_APPLICATION_RATE_BURST, PEER_DISCONNECT_GRACE_MS } from './peerSession.ts';
+import { HOST_RECOVERY_DELAY_MS } from './reconnectSchedule.ts';
 
 const ROOM_ID = `${'R'.repeat(21)}Q` as RoomId;
 const OTHER_ROOM_ID = `${'Z'.repeat(21)}Q` as RoomId;
@@ -110,8 +116,8 @@ async function connectHost(harness: Harness, guestId: ParticipantId = GUEST_ID) 
   const pc = harness.connection();
   await pc.settle('createOffer');
   await pc.settle('setLocalDescription');
-  const offer = harness.socket().sentOfType('RTC_OFFER').at(-1);
-  if (offer === undefined) throw new Error('no offer');
+  const offer = harness.socket().sent.at(-1);
+  if (offer?.type !== 'RTC_OFFER' && offer?.type !== 'RTC_RECOVER') throw new Error('no offer');
   const { negotiationId } = offer.payload;
   harness.socket().deliver({ type: 'RTC_ANSWER', payload: { negotiationId, sdp: 'v=0\r\n' } });
   await flush();
@@ -153,6 +159,232 @@ function inRoom(state: RoomState) {
   if (state.phase !== 'in-room') throw new Error(`expected in-room, got ${state.phase}`);
   return state;
 }
+
+describe('peer application flooding and Local Sync recovery', () => {
+  it('keeps Ready, the session, and the negotiation across a transient disconnect; resets Ready after a persistent one', async () => {
+    const h = await hostInRoom();
+    await guestJoins(h);
+    const old = await connectHost(h);
+    const sync = h.controller.localSync;
+    const localSelectionId = 'A'.repeat(22) as MediaSelectionId;
+    const remoteSelectionId = ('B'.repeat(21) + 'A') as MediaSelectionId;
+    const fingerprint = 'A'.repeat(43) as MediaFingerprint;
+    sync.dispatch({ type: 'select', selectionId: localSelectionId, byteLength: 1 });
+    sync.dispatch({ type: 'playback', selectionId: localSelectionId, status: 'ready' });
+    sync.dispatch({ type: 'fingerprint', selectionId: localSelectionId, fingerprint });
+    const deliver = (body: ApplicationBody, sequence: number) => {
+      old.channel.receive(
+        JSON.stringify({
+          protocolVersion: 1,
+          type: body.type,
+          sequence,
+          sentAt: 0,
+          payload: {
+            ...body.payload,
+            sessionId: SESSION_ID,
+            negotiationId: old.negotiationId,
+            senderId: GUEST_ID,
+            recipientId: HOST_ID,
+          },
+        }),
+      );
+    };
+    const pair = { localSelectionId: remoteSelectionId, remoteSelectionId: localSelectionId };
+    deliver(
+      {
+        type: 'MEDIA_INFO',
+        payload: {
+          selectionId: remoteSelectionId,
+          fingerprintVersion: 1,
+          fingerprint,
+          byteLength: 1,
+        },
+      },
+      2,
+    );
+    deliver({ type: 'MEDIA_MATCH', payload: { ...pair, fingerprint } }, 3);
+    sync.dispatch({ type: 'ready', readinessId: readinessId(1) });
+    deliver({ type: 'READY', payload: { ...pair, fingerprint, readinessId: readinessId(50) } }, 4);
+    const ready = sync.getState();
+    expect(ready).toMatchObject({ connected: true, localReady: true, remoteReady: true });
+    const sentBefore = h.socket().sentText.length;
+
+    // Transient: back within the grace. Nothing about the room or Local Sync changes.
+    old.pc.setConnectionState('disconnected');
+    await h.timers.advance(PEER_DISCONNECT_GRACE_MS - 100);
+    old.pc.setConnectionState('connected');
+    await h.timers.advance(60_000);
+    expect(sync.getState()).toBe(ready);
+    expect(h.connections).toHaveLength(1);
+    expect(old.pc.closed).toBe(false);
+    expect(old.channel.closed).toBe(false);
+    expect(inRoom(h.controller.getState()).peer).toMatchObject({
+      connection: 'connected',
+      failure: null,
+    });
+    expect(h.socket().sentText.slice(sentBefore)).toStrictEqual([]);
+    expect(h.controller.getDiagnostics().recovery).toMatchObject({
+      transientRecovered: 1,
+      sessionsLost: 0,
+      lastLoss: null,
+    });
+
+    // Persistent: the grace ends, the session fails once, Ready resets, and a fresh
+    // negotiation replaces it.
+    old.pc.setConnectionState('disconnected');
+    await h.timers.advance(PEER_DISCONNECT_GRACE_MS);
+    expect(old.pc.closed).toBe(true);
+    expect(inRoom(h.controller.getState()).peer).toMatchObject({
+      connection: 'recovering',
+      failure: 'connection_lost',
+    });
+    expect(sync.getState()).toMatchObject({
+      connected: false,
+      remote: null,
+      localReady: false,
+      remoteReady: false,
+      localReadinessId: null,
+      remoteReadinessId: null,
+    });
+    expect(h.controller.getDiagnostics().recovery).toMatchObject({
+      transientRecovered: 1,
+      sessionsLost: 1,
+      lastLoss: { failure: 'connection_lost', cause: 'disconnect_timeout' },
+    });
+    await h.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const fresh = await connectHost(h);
+    expect(h.connections).toHaveLength(2);
+    expect(fresh.negotiationId).not.toBe(old.negotiationId);
+    expect(sync.getState()).toMatchObject({
+      connected: true,
+      localReady: false,
+      remoteReady: false,
+    });
+  });
+
+  it('uses normal fresh-peer recovery, clears remote readiness, and reannounces retained identity', async () => {
+    const h = await hostInRoom();
+    await guestJoins(h);
+    const old = await connectHost(h);
+    const sync = h.controller.localSync;
+    const localSelectionId = 'A'.repeat(22) as MediaSelectionId;
+    const remoteSelectionId = ('B'.repeat(21) + 'A') as MediaSelectionId;
+    const fingerprint = 'A'.repeat(43) as MediaFingerprint;
+    sync.dispatch({ type: 'select', selectionId: localSelectionId, byteLength: 1 });
+    sync.dispatch({ type: 'playback', selectionId: localSelectionId, status: 'ready' });
+    sync.dispatch({ type: 'fingerprint', selectionId: localSelectionId, fingerprint });
+    const info: ApplicationBody = {
+      type: 'MEDIA_INFO',
+      payload: {
+        selectionId: remoteSelectionId,
+        fingerprintVersion: 1,
+        fingerprint,
+        byteLength: 1,
+      },
+    };
+    const match: ApplicationBody = {
+      type: 'MEDIA_MATCH',
+      payload: {
+        localSelectionId: remoteSelectionId,
+        remoteSelectionId: localSelectionId,
+        fingerprint,
+      },
+    };
+    const readyBody: ApplicationBody = {
+      type: 'READY',
+      payload: { ...match.payload, readinessId: readinessId(50) },
+    };
+    const deliver = (peer: typeof old, body: ApplicationBody, sequence: number) => {
+      peer.channel.receive(
+        JSON.stringify({
+          protocolVersion: 1,
+          type: body.type,
+          sequence,
+          sentAt: 0,
+          payload: {
+            ...body.payload,
+            sessionId: SESSION_ID,
+            negotiationId: peer.negotiationId,
+            senderId: GUEST_ID,
+            recipientId: HOST_ID,
+          },
+        }),
+      );
+    };
+    const receive = vi.spyOn(sync, 'receive');
+    deliver(old, info, 2);
+    deliver(old, match, 3);
+    sync.dispatch({ type: 'ready', readinessId: readinessId(1) });
+    deliver(old, readyBody, 4);
+    const local = sync.getState().local;
+    expect(sync.getState()).toMatchObject({
+      connected: true,
+      peerMatched: true,
+      localReady: true,
+      remoteReady: true,
+    });
+    for (let i = 3; i < PEER_APPLICATION_RATE_BURST; i++) deliver(old, readyBody, i + 2);
+    expect(sync.getState().localReady).toBe(true);
+    expect(sync.getState().remoteReady).toBe(true);
+    expect(receive).toHaveBeenCalledTimes(PEER_APPLICATION_RATE_BURST);
+    const sent = old.channel.sent.length;
+    deliver(old, readyBody, PEER_APPLICATION_RATE_BURST + 2);
+    expect(receive).toHaveBeenCalledTimes(PEER_APPLICATION_RATE_BURST);
+    expect(old.channel.sent).toHaveLength(sent);
+    expect(old.channel.closed).toBe(true);
+    expect(old.pc.closed).toBe(true);
+    expect(inRoom(h.controller.getState()).peer).toMatchObject({
+      connection: 'recovering',
+      failure: 'application_rate_limit',
+    });
+    expect(sync.getState()).toEqual({
+      connected: false,
+      local,
+      remote: null,
+      peerMatched: false,
+      localReadinessId: null,
+      remoteReadinessId: null,
+      localReady: false,
+      remoteReady: false,
+    });
+    expect(h.connections).toHaveLength(1);
+    expect(h.timers.pendingDelays).toEqual([HOST_RECOVERY_DELAY_MS]);
+    await h.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const fresh = await connectHost(h);
+    expect(h.connections).toHaveLength(2);
+    expect(fresh.negotiationId).not.toBe(old.negotiationId);
+    expect(h.socket().sentOfType('RTC_RECOVER')[0]?.payload.previousNegotiationId).toBe(
+      old.negotiationId,
+    );
+    expect(fresh.channel.sent.map((m) => m.type)).toEqual([
+      'PEER_HELLO',
+      'PEER_READY',
+      'MEDIA_INFO',
+    ]);
+    expect(fresh.channel.sent[2]?.payload).toMatchObject({
+      selectionId: localSelectionId,
+      fingerprint,
+      byteLength: 1,
+      negotiationId: fresh.negotiationId,
+    });
+    expect(sync.getState().local).toBe(local);
+    deliver(fresh, info, 2);
+    deliver(fresh, match, 3);
+    expect(sync.getState()).toMatchObject({
+      connected: true,
+      peerMatched: true,
+      localReadinessId: null,
+      remoteReadinessId: null,
+      localReady: false,
+      remoteReady: false,
+    });
+    sync.dispatch({ type: 'ready', readinessId: readinessId(1) });
+    deliver(fresh, readyBody, 4);
+    expect(sync.getState()).toMatchObject({ localReady: true, remoteReady: true });
+    h.controller.leaveRoom();
+    receive.mockRestore();
+  });
+});
 
 describe('room entry', () => {
   it('opens no socket until the user acts', () => {

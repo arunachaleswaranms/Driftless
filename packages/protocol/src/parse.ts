@@ -1,6 +1,9 @@
 import { fitsUtf8Bytes } from './encoding.js';
 import { isErrorCode, MAX_ERROR_MESSAGE_LENGTH } from './errors.js';
 import {
+  isMediaSelectionId,
+  isReadinessId,
+  isMediaFingerprint,
   isInviteSecret,
   isNegotiationId,
   isParticipantId,
@@ -12,6 +15,10 @@ import {
   type NegotiationId,
 } from './identifiers.js';
 import {
+  MAX_MEDIA_FINGERPRINT_BYTES,
+  MAX_SYNC_CLOCK_MS,
+  MEDIA_FINGERPRINT_VERSION,
+  NOT_READY_REASONS,
   MAX_PEER_MESSAGE_BYTES,
   MAX_SIGNALING_MESSAGE_BYTES,
   PARTICIPANT_LEFT_REASONS,
@@ -22,7 +29,6 @@ import {
   type EmptyPayload,
   type ErrorMessage,
   type IceCandidateMessage,
-  type IceCompleteMessage,
   type NegotiationMessage,
   type NegotiationSnapshot,
   type ParticipantRole,
@@ -47,7 +53,11 @@ import {
   type SessionResumeProveMessage,
 } from './messages.js';
 import { MAX_RTC_ICE_SERVERS, toRtcIceServer, type RtcIceServer } from './rtcConfig.js';
-import { MAX_NEGOTIATIONS_PER_MEMBERSHIP, isSessionDescription, toIceCandidate } from './webrtc.js';
+import {
+  MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
+  isSessionDescription,
+  toIceCandidate,
+} from './webrtc.js';
 
 /**
  * Why a message was rejected. Every value is a fixed token, so it is safe to
@@ -270,13 +280,21 @@ function decodeNegotiationSnapshot(object: JsonObject): NegotiationSnapshot | un
   const { activeNegotiationId, negotiationCount } = object;
   if (
     !isWireInteger(negotiationCount) ||
-    negotiationCount > MAX_NEGOTIATIONS_PER_MEMBERSHIP ||
+    negotiationCount > MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT ||
     !(activeNegotiationId === null || isNegotiationId(activeNegotiationId)) ||
     (activeNegotiationId === null) !== (negotiationCount === 0)
   ) {
     return undefined;
   }
   return { activeNegotiationId, negotiationCount };
+}
+
+/** A payload of exactly one negotiation ID. */
+function decodeNegotiationIdOnly(value: unknown): { negotiationId: NegotiationId } | undefined {
+  const object = exactObject(value, ['negotiationId']);
+  if (object === undefined) return undefined;
+  const { negotiationId } = object;
+  return isNegotiationId(negotiationId) ? { negotiationId } : undefined;
 }
 
 function decodeSessionDescription(value: unknown): SessionDescriptionPayload | undefined {
@@ -299,18 +317,8 @@ const NEGOTIATION_DECODERS: DecoderTable<NegotiationMessage> = {
     if (!isNegotiationId(negotiationId) || candidate === undefined) return undefined;
     return { negotiationId, candidate };
   },
-  ICE_COMPLETE: (value): IceCompleteMessage['payload'] | undefined => {
-    const object = exactObject(value, ['negotiationId']);
-    if (object === undefined) return undefined;
-    const { negotiationId } = object;
-    return isNegotiationId(negotiationId) ? { negotiationId } : undefined;
-  },
-  RTC_RECOVERY_REQUEST: (value): { negotiationId: NegotiationId } | undefined => {
-    const object = exactObject(value, ['negotiationId']);
-    if (object === undefined) return undefined;
-    const { negotiationId } = object;
-    return isNegotiationId(negotiationId) ? { negotiationId } : undefined;
-  },
+  ICE_COMPLETE: decodeNegotiationIdOnly,
+  RTC_RECOVERY_REQUEST: decodeNegotiationIdOnly,
   RTC_RECOVER: (value): RtcRecoverMessage['payload'] | undefined => {
     const object = exactObject(value, ['previousNegotiationId', 'negotiationId', 'sdp']);
     if (object === undefined) return undefined;
@@ -347,6 +355,81 @@ function decodePeerHandshake(value: unknown): PeerHandshakePayload | undefined {
 const PEER_DECODERS: DecoderTable<PeerMessage> = {
   PEER_HELLO: decodePeerHandshake,
   PEER_READY: decodePeerHandshake,
+  MEDIA_INFO: (value) => {
+    const p = applicationObject(value, [
+      'selectionId',
+      'fingerprintVersion',
+      'fingerprint',
+      'byteLength',
+    ]);
+    if (
+      !p ||
+      !isMediaSelectionId(p.selectionId) ||
+      p.fingerprintVersion !== MEDIA_FINGERPRINT_VERSION ||
+      !isMediaFingerprint(p.fingerprint) ||
+      !isWireInteger(p.byteLength) ||
+      p.byteLength === 0 ||
+      p.byteLength > MAX_MEDIA_FINGERPRINT_BYTES
+    )
+      return undefined;
+    const context = peerContext(p);
+    return (
+      context && {
+        ...context,
+        selectionId: p.selectionId,
+        fingerprintVersion: MEDIA_FINGERPRINT_VERSION,
+        fingerprint: p.fingerprint,
+        byteLength: p.byteLength,
+      }
+    );
+  },
+  SYNC: decodeSync,
+  PLAY: decodePlayback,
+  PAUSE: decodePlayback,
+  SEEK: decodePlayback,
+  MEDIA_MATCH: decodeMediaPair,
+  READY: (value) => {
+    const p = applicationObject(value, [
+      'localSelectionId',
+      'remoteSelectionId',
+      'fingerprint',
+      'readinessId',
+    ]);
+    if (!p || !isReadinessId(p.readinessId)) return undefined;
+    const { readinessId, ...pair } = p;
+    const decoded = decodeMediaPair(pair);
+    return decoded && { ...decoded, readinessId };
+  },
+  MEDIA_MISMATCH: (value) => {
+    const p = applicationObject(value, ['localSelectionId', 'remoteSelectionId', 'reason']);
+    if (
+      !p ||
+      !isMediaSelectionId(p.localSelectionId) ||
+      !isMediaSelectionId(p.remoteSelectionId) ||
+      p.reason !== 'IDENTITY_MISMATCH'
+    )
+      return undefined;
+    const context = peerContext(p);
+    return (
+      context && {
+        ...context,
+        localSelectionId: p.localSelectionId,
+        remoteSelectionId: p.remoteSelectionId,
+        reason: 'IDENTITY_MISMATCH',
+      }
+    );
+  },
+  NOT_READY: (value) => {
+    const p = applicationObject(value, ['localSelectionId', 'reason']);
+    if (
+      !p ||
+      (p.localSelectionId !== null && !isMediaSelectionId(p.localSelectionId)) ||
+      !isOneOf(p.reason, NOT_READY_REASONS)
+    )
+      return undefined;
+    const context = peerContext(p);
+    return context && { ...context, localSelectionId: p.localSelectionId, reason: p.reason };
+  },
 };
 
 const CLIENT_DECODERS: DecoderTable<ClientMessage> = {
@@ -361,6 +444,7 @@ const CLIENT_DECODERS: DecoderTable<ClientMessage> = {
   },
   ROOM_LEAVE: decodeEmpty,
   RTC_CONFIG_REQUEST: decodeEmpty,
+  RTC_ESTABLISHED: decodeNegotiationIdOnly,
   SESSION_RESUME_BEGIN: (value): SessionResumeBeginMessage['payload'] | undefined => {
     const object = exactObject(value, ['sessionId', 'participantId']);
     if (object === undefined) return undefined;
@@ -547,6 +631,7 @@ const SERVER_DECODERS: DecoderTable<ServerMessage> = {
     }
     return { expiresAt, iceServers: servers };
   },
+  RTC_ESTABLISHED_ACK: decodeNegotiationIdOnly,
   ERROR: (value): ErrorMessage['payload'] | undefined => {
     const object = exactObject(value, ['code', 'message', 'recoverable']);
     if (object === undefined) return undefined;
@@ -563,3 +648,147 @@ const SERVER_DECODERS: DecoderTable<ServerMessage> = {
     return { code, message, recoverable };
   },
 };
+
+function applicationObject(value: unknown, fields: readonly string[]): JsonObject | undefined {
+  return exactObject(value, ['sessionId', 'negotiationId', 'senderId', 'recipientId', ...fields]);
+}
+function peerContext(p: JsonObject): PeerHandshakePayload | undefined {
+  return decodePeerHandshake({
+    sessionId: p.sessionId,
+    negotiationId: p.negotiationId,
+    senderId: p.senderId,
+    recipientId: p.recipientId,
+  });
+}
+function decodeMediaPair(value: unknown) {
+  const p = applicationObject(value, ['localSelectionId', 'remoteSelectionId', 'fingerprint']);
+  if (
+    !p ||
+    !isMediaSelectionId(p.localSelectionId) ||
+    !isMediaSelectionId(p.remoteSelectionId) ||
+    !isMediaFingerprint(p.fingerprint)
+  )
+    return undefined;
+  const context = peerContext(p);
+  return (
+    context && {
+      ...context,
+      localSelectionId: p.localSelectionId,
+      remoteSelectionId: p.remoteSelectionId,
+      fingerprint: p.fingerprint,
+    }
+  );
+}
+
+function decodePlayback(
+  value: unknown,
+): import('./messages.js').PlaybackMessage['payload'] | undefined {
+  const p = applicationObject(value, [
+    'localSelectionId',
+    'remoteSelectionId',
+    'localReadinessId',
+    'remoteReadinessId',
+    'revision',
+    'positionMs',
+  ]);
+  if (
+    !p ||
+    !isMediaSelectionId(p.localSelectionId) ||
+    !isMediaSelectionId(p.remoteSelectionId) ||
+    !isReadinessId(p.localReadinessId) ||
+    !isReadinessId(p.remoteReadinessId) ||
+    !isWireInteger(p.revision) ||
+    p.revision === 0 ||
+    !isWireInteger(p.positionMs)
+  )
+    return undefined;
+  const context = peerContext(p);
+  return (
+    context && {
+      ...context,
+      localSelectionId: p.localSelectionId,
+      remoteSelectionId: p.remoteSelectionId,
+      localReadinessId: p.localReadinessId,
+      remoteReadinessId: p.remoteReadinessId,
+      revision: p.revision,
+      positionMs: p.positionMs,
+    }
+  );
+}
+
+function syncTimestamp(value: unknown): value is number {
+  return isWireInteger(value) && value <= MAX_SYNC_CLOCK_MS;
+}
+function decodeSync(value: unknown): import('./messages.js').SyncMessage['payload'] | undefined {
+  if (!isJsonObject(value)) return undefined;
+  const fields =
+    value.phase === 'HEARTBEAT'
+      ? ['revision', 'mode', 'positionMs', 'capturedAtMs', 'clockOffsetMs', 'roundTripMs']
+      : value.phase === 'OBSERVATION'
+        ? ['guestReceivedAtMs', 'guestSentAtMs']
+        : null;
+  if (!fields) return undefined;
+  const p = applicationObject(value, [
+    'phase',
+    'localSelectionId',
+    'remoteSelectionId',
+    'localReadinessId',
+    'remoteReadinessId',
+    'syncSequence',
+    ...fields,
+  ]);
+  if (
+    !p ||
+    !isMediaSelectionId(p.localSelectionId) ||
+    !isMediaSelectionId(p.remoteSelectionId) ||
+    !isReadinessId(p.localReadinessId) ||
+    !isReadinessId(p.remoteReadinessId) ||
+    !isWireInteger(p.syncSequence) ||
+    p.syncSequence === 0
+  )
+    return undefined;
+  const context = peerContext(p);
+  if (!context) return undefined;
+  const common = {
+    ...context,
+    localSelectionId: p.localSelectionId,
+    remoteSelectionId: p.remoteSelectionId,
+    localReadinessId: p.localReadinessId,
+    remoteReadinessId: p.remoteReadinessId,
+    syncSequence: p.syncSequence,
+  };
+  if (p.phase === 'OBSERVATION') {
+    if (!syncTimestamp(p.guestReceivedAtMs) || !syncTimestamp(p.guestSentAtMs)) return undefined;
+    return {
+      ...common,
+      phase: 'OBSERVATION',
+      guestReceivedAtMs: p.guestReceivedAtMs,
+      guestSentAtMs: p.guestSentAtMs,
+    };
+  }
+  if (
+    !isWireInteger(p.revision) ||
+    p.revision === 0 ||
+    !isWireInteger(p.positionMs) ||
+    !syncTimestamp(p.capturedAtMs) ||
+    (p.mode !== 'playing' && p.mode !== 'paused')
+  )
+    return undefined;
+  const snapshot = {
+    ...common,
+    phase: 'HEARTBEAT' as const,
+    revision: p.revision,
+    positionMs: p.positionMs,
+    capturedAtMs: p.capturedAtMs,
+    mode: p.mode === 'playing' ? ('playing' as const) : ('paused' as const),
+  };
+  if (p.clockOffsetMs === null && p.roundTripMs === null)
+    return { ...snapshot, clockOffsetMs: null, roundTripMs: null };
+  if (
+    typeof p.clockOffsetMs !== 'number' ||
+    !Number.isSafeInteger(p.clockOffsetMs) ||
+    !isWireInteger(p.roundTripMs)
+  )
+    return undefined;
+  return { ...snapshot, clockOffsetMs: p.clockOffsetMs, roundTripMs: p.roundTripMs };
+}

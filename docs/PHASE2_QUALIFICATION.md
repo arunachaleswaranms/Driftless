@@ -2,11 +2,121 @@
 
 ## Status
 
-**NOT CLOSED — the physical Android device was inventoried on 2026-10-04, but cellular / Wi-Fi-off operation and a two-real-device, different-network establishment and recovery have not been observed. G1–G5 remain GAP. No publicly reachable TURN endpoint has been supplied or verified for this attempt; T3/T4 remain GAP.**
+**The direct cross-network gate passed (G1–G5).** Public forced-relay T3/T4 remain GAP / DEFERRED.
 
-Phase 2 software implementation is **COMPLETE / REVIEW PASS**, with the implementation milestone **READY TO MERGE**. Physical/network qualification is **DEFERRED / NOT CLOSED**. The literal Phase 2 physical exit gate is **NOT PASSED**. The latest attempt is recorded below; the 2026-10-02 evaluation is retained as historical evidence. Phase 3 — Local Sync Mode is **NEXT / NOT STARTED**.
+Phase 2 software implementation merged at `2dd7dea8798bcfc742c8902e853cef69c053eecd`
+(PR #4). The historical 2026-10-31 USB cellular G5 FAIL at `778de3a839d468527ad4789ebdc24fda42b06453`
+remains recorded below.
 
-Implementation completion permits the Phase 2 milestone to be merged after independent PR review. Physical Android, real-network recovery, and public TURN qualification remain deferred project-level qualification debt. Phase 3 implementation may begin after the implementation milestone is merged, but later product/release closure must revisit this debt and must not infer the deferred Phase 2 gates as passed.
+The independent final review of evidence commit
+`96af2f651e923f359ac7c38b236a590f74bb2ba2` accepted G1–G5 and
+`DEFERRED-PHYSICAL-002` on the tested direct path at
+`dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. T1/T2 retain their software PASS.
+[Independent final review record](PHASE3_QUALIFICATION.md#independent-final-review-approval)
+
+## Direct cellular recovery re-evaluation — 2026-11-29
+
+Frozen candidate `dc439766ebaa8aa2cf337ffea1fc51e2a1209cce`. Mac Chrome on Wi-Fi and OnePlus Chrome
+on validated cellular were observed via USB ADB and USB Chrome CDP, with Android
+Wi-Fi and tethering off. See the [sanitized physical summary](evidence/phase3/2026-11-29-final-usb-cellular-summary.json).
+
+| Gate | State | Evidence |
+| --- | --- | --- |
+| G1 | PASS | HTTPS, health and authenticated WSS on both physical Chrome browsers. |
+| G2 | PASS | Fresh room membership established across Mac Wi-Fi and Android cellular. |
+| G3 | PASS | Both authenticated peers reported the data channel open. |
+| G4 | PASS | Selected path on host/guest was DIRECT / DIRECT (UDP / UDP). |
+| G5 | PASS | The original authenticated membership regained a usable channel 2.944 s after validated cellular restoration. |
+| T1/T2 | PASS — software | Existing qualification. |
+| T3/T4 | GAP / DEFERRED | This deployment used STUN and the selected path was direct. |
+
+## Physical cellular debt re-evaluation — 2026-10-31
+
+Exact candidate `778de3a839d468527ad4789ebdc24fda42b06453`, unchanged source/tooling.
+MacBook Pro / Mac17,2, macOS 26.6.2 (25G83), installed Chrome 156.0.8078.76 over Wi-Fi;
+physical OnePlus CPH2707, Android 16 / SDK 36, active Chrome 156.0.8078.49 on validated
+cellular with Wi-Fi OFF and no tethering. Instrumentation was USB ADB and USB Chrome CDP.
+Development qualification deployment through the quick tunnel; no TURN.
+See the [sanitized USB cellular summary](evidence/phase3/2026-10-31-usb-cellular-summary.json)
+and the [Phase 3 record](PHASE3_QUALIFICATION.md#physical-usb-cellular-attempt--2026-10-31).
+
+| Gate | Current state | New physical evidence |
+| --- | --- | --- |
+| G1 | PASS | Public HTTPS, secure context, `{"status":"ok"}` and WSS on the exact build from the Mac over Wi-Fi and the phone over cellular |
+| G2 | PASS | Fresh room created on the Mac and joined from the phone across Wi-Fi and cellular, authenticated |
+| G3 | PASS | Ordered reliable channel open on both cross-network peers |
+| G4 | PASS | DIRECT / DIRECT on both peers (UDP, global IPv6, no relay); no address recorded |
+| G5 | FAIL | Genuine Android data disable/enable: loss detected correctly, but no fresh usable peer within 180 s of validated restoration; the guest's resume was refused while the service held the dead socket and its schedule ended the membership |
+| T1/T2 | PASS — software only | No new public-relay claim |
+| T3/T4 | GAP / DEFERRED | No public forced-relay test |
+
+The DIRECT cellular path also failed spontaneously three times while signaling and
+cellular stayed up; each time the host recovered a fresh authenticated channel
+(12.0, 0.6 and 8.5 s), which used up the four-negotiation membership bound before the
+induced interruption. The Phase 2C heartbeat-versus-resume-schedule limitation was
+observed on a real mobile network. Network switching was not exercised. Phase 2 physical
+gate remains NOT PASSED and qualification DEFERRED / NOT CLOSED; all
+`DEFERRED-PHYSICAL-001` through `007` remain OPEN.
+
+## Physical same-LAN debt re-evaluation — 2026-10-11
+
+Exact candidate `778de3a839d468527ad4789ebdc24fda42b06453`, unchanged source/tooling.
+MacBook Pro / Mac17,2, macOS 26.6.2 (25G83), installed Chrome 154.0.8037.98;
+physical OnePlus CPH2707, Android 16 / SDK 36, active Chrome 154.0.8037.126.
+Wireless ADB/CDP was explicitly requested by the user; USB remained unavailable.
+Both devices used Wi-Fi. This does not establish cellular / Wi-Fi OFF topology.
+See the [sanitized physical attempt](evidence/phase3/2026-10-11-physical-summary.json).
+
+| Gate | Current state | New physical evidence |
+| --- | --- | --- |
+| G1 | PASS | Both real devices reached public HTTPS, minimal health response and authenticated WSS on the exact build over Wi-Fi |
+| G2 | GAP | No different-network authenticated join |
+| G3 | PASS | Both real peers reached authenticated connected state on the ordered reliable channel; same-LAN only |
+| G4 | GAP | Physical DIRECT/DIRECT observed on same LAN; required cross-network paths not observed |
+| G5 | GAP | No genuine cellular interruption/restoration or usable-session timing |
+| T1/T2 | PASS — software only | No new public-relay claim |
+| T3/T4 | GAP / DEFERRED | No public forced-relay test |
+
+Phone fixture bytes matched the Mac independently. Human native Done and Ready
+actions enabled actual local playback and functional ten-minute same-LAN smoke
+(Q4/Q5 PASS). The frozen sampler failed duration/coverage (600 s, 86.5%); no cellular
+synchronization gate is closed. The wider Android media corpus/lifecycle, large-file
+resources, binary transfer, OPFS, MSE and Progressive Watch remain unqualified. All `DEFERRED-PHYSICAL-001` through `007` remain OPEN.
+Phase 2 physical gate remains NOT PASSED and qualification DEFERRED / NOT CLOSED.
+
+## Historical Phase 3D debt re-evaluation — 2026-10-08
+
+Candidate `778de3a839d468527ad4789ebdc24fda42b06453` (`test: prepare Local Sync
+qualification`), built with that exact `DRIFTLESS_BUILD_REVISION`. Full root tests,
+serial browser repeats and the real 30-minute same-host Local Sync supplement PASS;
+both audits 0 vulnerabilities. See [Phase 3 qualification](PHASE3_QUALIFICATION.md).
+
+Live phone inventory: physical OnePlus CPH2707, Android 16/SDK 36, active
+Chrome 154.0.8037.126, wireless ADB and Wi-Fi ON. No USB transport or exposed Chrome
+CDP socket; phone absent from ADB at final inspection. Cellular/Wi-Fi OFF/no tethering,
+phone public deployment, authenticated cross-network join, physical channel, selected
+paths and genuine interruption/recovery were not observed. No physical product failure
+is inferred from unavailable instrumentation. No public TURN endpoint configured or
+supplied/verified; no paid infrastructure/account or local-relay substitution.
+
+| Criterion | State | New exact-candidate evidence / gap |
+| --- | --- | --- |
+| G1 | GAP | No public HTTPS/WSS reachability on both physical devices in this attempt |
+| G2 | GAP | No authenticated physical different-network create/join |
+| G3 | GAP | Only same-host channels; no physical bidirectional handshake |
+| G4 | GAP | Same-host DIRECT/DIRECT only; no paths on real cross-network peers |
+| G5 | GAP | No genuine phone interruption and usable recovery |
+| T1 | PASS | Current full software tests reconfirm authenticated short-lived issuance; no public relay |
+| T2 | PASS | Current software tests/source reconfirm no long-lived browser TURN secret/persistence |
+| T3 | GAP | No public forced-relay real-device channel; DEFERRED |
+| T4 | GAP | No real cross-network TURN_RELAY diagnostics; DEFERRED |
+
+`DEFERRED-PHYSICAL-001` remains OPEN: no physical local selection/playback, pause/
+resume/seeks/lifecycle/error and representative large-file resource evidence.
+`002` remains OPEN; `003`–`007` remain OPEN. No OPFS/MSE/binary-transfer/Progressive
+Watch inference or compatibility change. Phase 2 physical/network qualification
+**DEFERRED / NOT CLOSED**, G1–G5 GAP; public TURN T3/T4 **GAP / DEFERRED**, OPEN
+release-level debt. A future DIRECT Phase 3 gate may pass without closing T3/T4.
 
 ## Latest attempt — 2026-10-04
 

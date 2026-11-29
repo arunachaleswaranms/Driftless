@@ -1,8 +1,9 @@
 // Identifier and credential formats shared by every Driftless endpoint.
 //
 // Each value is fixed-length, unpadded base64url encoding of a fixed number of
-// random bytes. The formats differ in length so that one kind of value cannot
-// be mistaken for another. Validation accepts only the canonical encoding:
+// random bytes. Several security-sensitive kinds intentionally use distinct
+// lengths; kinds sharing a representation are accepted only in their exact
+// protocol field/context. Validation accepts only the canonical encoding:
 // where the byte count is not a multiple of three, the unused low bits of the
 // final character must be zero, so every accepted string decodes to exactly
 // one byte sequence and re-encodes to itself.
@@ -81,8 +82,8 @@ export const INVITE_SECRET_BYTES = 32;
 export const INVITE_SECRET_LENGTH = 43;
 export const PARTICIPANT_ID_BYTES = 12;
 export const PARTICIPANT_ID_LENGTH = 16;
-// 18 rather than 16 bytes keeps every identifier kind a distinct length; a
-// 16-byte value would have the room ID's 22-character form.
+// 18 rather than 16 bytes distinguishes negotiation IDs from the shared
+// 22-character room ID and media selection ID representation.
 export const NEGOTIATION_ID_BYTES = 18;
 export const NEGOTIATION_ID_LENGTH = 24;
 // 20 bytes give a 27-character form that no other identifier uses.
@@ -145,4 +146,27 @@ export function isResumeChallenge(value: unknown): value is ResumeChallenge {
 
 export function isResumeProof(value: unknown): value is ResumeProof {
   return typeof value === 'string' && RESUME_PROOF_PATTERN.test(value);
+}
+
+/** One locally generated media selection: 128 random bits, not a credential. */
+export type MediaSelectionId = Brand<string, 'MediaSelectionId'>;
+/** Session-scoped SHA-256 identity evidence; never a stable content identifier. */
+export type MediaFingerprint = Brand<string, 'MediaFingerprint'>;
+export const MEDIA_SELECTION_ID_BYTES = 16;
+export const MEDIA_SELECTION_ID_LENGTH = 22;
+export const MEDIA_FINGERPRINT_BYTES = 32;
+export const MEDIA_FINGERPRINT_LENGTH = 43;
+export function isMediaSelectionId(value: unknown): value is MediaSelectionId {
+  return typeof value === 'string' && ROOM_ID_PATTERN.test(value);
+}
+export function isMediaFingerprint(value: unknown): value is MediaFingerprint {
+  return typeof value === 'string' && INVITE_SECRET_PATTERN.test(value);
+}
+
+/** Fresh participant-local identity for one explicit Ready intent; not a credential. */
+export type ReadinessId = Brand<string, 'ReadinessId'>;
+export const READINESS_ID_BYTES = 16;
+export const READINESS_ID_LENGTH = 22;
+export function isReadinessId(value: unknown): value is ReadinessId {
+  return typeof value === 'string' && ROOM_ID_PATTERN.test(value);
 }

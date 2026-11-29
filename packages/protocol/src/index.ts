@@ -80,6 +80,8 @@ export {
   type RtcAnswerMessage,
   type RtcConfigMessage,
   type RtcConfigRequestMessage,
+  type RtcEstablishedAckMessage,
+  type RtcEstablishedMessage,
   type RtcOfferMessage,
   type RtcRecoverMessage,
   type RtcRecoveryRequestMessage,
@@ -122,7 +124,7 @@ export {
 export {
   MAX_ICE_CANDIDATE_BYTES,
   MAX_ICE_CANDIDATES_PER_NEGOTIATION,
-  MAX_NEGOTIATIONS_PER_MEMBERSHIP,
+  MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
   MAX_SDP_BYTES,
   MAX_SDP_MID_BYTES,
   MAX_SDP_MLINE_INDEX,
@@ -131,3 +133,47 @@ export {
   toIceCandidate,
   type IceCandidate,
 } from './webrtc.js';
+
+export {
+  READINESS_ID_BYTES,
+  READINESS_ID_LENGTH,
+  isReadinessId,
+  type ReadinessId,
+  MEDIA_SELECTION_ID_BYTES,
+  MEDIA_SELECTION_ID_LENGTH,
+  MEDIA_FINGERPRINT_BYTES,
+  MEDIA_FINGERPRINT_LENGTH,
+  isMediaSelectionId,
+  isMediaFingerprint,
+  type MediaSelectionId,
+  type MediaFingerprint,
+} from './identifiers.js';
+export {
+  MEDIA_FINGERPRINT_VERSION,
+  MEDIA_FINGERPRINT_CHUNK_BYTES,
+  MAX_MEDIA_FINGERPRINT_CHUNKS,
+  MAX_MEDIA_FINGERPRINT_BYTES,
+  NOT_READY_REASONS,
+  type NotReadyReason,
+  type MediaIdentity,
+  type MediaPair,
+  type ApplicationBody,
+  type ApplicationMessage,
+  type MediaInfoMessage,
+  type MediaMatchMessage,
+  type MediaMismatchMessage,
+  type ReadyMessage,
+  type NotReadyMessage,
+} from './messages.js';
+
+export type { PlaybackPayload, PlaybackMessage, PlaybackBody } from './messages.js';
+
+export {
+  MAX_SYNC_CLOCK_MS,
+  type SyncActivation,
+  type SyncHeartbeat,
+  type SyncObservation,
+  type SyncPayload,
+  type SyncMessage,
+  type SyncBody,
+} from './messages.js';

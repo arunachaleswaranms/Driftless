@@ -1,4 +1,5 @@
 import {
+  type ApplicationBody,
   MAX_ICE_CANDIDATES_PER_NEGOTIATION,
   PEER_CONTROL_CHANNEL_LABEL,
   type NegotiationId,
@@ -9,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FakeDataChannel,
   FakePeerConnection,
+  FakeTimers,
   flush,
   nativeCandidate,
   peerMessage,
@@ -16,8 +18,13 @@ import {
 } from '../../test/room.ts';
 import {
   MAX_QUEUED_REMOTE_CANDIDATE_BYTES,
+  PEER_APPLICATION_RATE_BURST,
+  PEER_APPLICATION_RATE_PER_SECOND,
+  PEER_DISCONNECT_GRACE_MS,
   PeerSession,
+  type ConnectionLossCause,
   type NegotiationBody,
+  type PeerTimers,
   type PeerFailure,
   type PeerSessionState,
 } from './peerSession.ts';
@@ -34,17 +41,24 @@ function setup(
   role: 'host' | 'guest',
   options: {
     signal?: (body: NegotiationBody) => boolean;
+    onApplicationMessage?: (body: ApplicationBody) => void;
     previousNegotiationId?: NegotiationId;
     configuration?: RTCConfiguration | (() => RTCConfiguration);
+    clock?: () => number;
+    negotiationId?: NegotiationId;
+    timers?: PeerTimers;
   } = {},
 ) {
   const connections: FakePeerConnection[] = [];
   const signals: NegotiationBody[] = [];
   const states: { state: PeerSessionState; failure: PeerFailure | undefined }[] = [];
+  const causes: (ConnectionLossCause | undefined)[] = [];
+  let recovered = 0;
   const session = new PeerSession({
     role,
+    ...(options.onApplicationMessage ? { onApplicationMessage: options.onApplicationMessage } : {}),
     sessionId: SESSION_ID,
-    negotiationId: NEGOTIATION,
+    negotiationId: options.negotiationId ?? NEGOTIATION,
     ...(options.previousNegotiationId === undefined
       ? {}
       : { previousNegotiationId: options.previousNegotiationId }),
@@ -62,15 +76,30 @@ function setup(
         signals.push(body);
         return true;
       }),
-    clock: () => 7,
-    onStateChange: (state, failure) => states.push({ state, failure }),
+    clock: options.clock ?? (() => 7),
+    onStateChange: (state, failure, cause) => {
+      states.push({ state, failure });
+      causes.push(cause);
+    },
+    onDisconnectRecovered: () => {
+      recovered += 1;
+    },
+    timers: options.timers ?? new FakeTimers(),
   });
   const connection = () => {
     const current = connections[0];
     if (current === undefined) throw new Error('no connection');
     return current;
   };
-  return { session, connections, connection, signals, states };
+  return {
+    session,
+    connections,
+    connection,
+    signals,
+    states,
+    causes,
+    recovered: () => recovered,
+  };
 }
 
 /** A host session whose offer has been sent. */
@@ -540,8 +569,9 @@ describe('control channel handshake', () => {
     const connected = await hostWithOpenChannel();
     connected.channel.receive(hello(0));
     connected.channel.receive(ready(1));
-    connected.connection().setConnectionState('disconnected');
+    connected.connection().setConnectionState('failed');
     expect(connected.states.at(-1)).toStrictEqual({ state: 'failed', failure: 'connection_lost' });
+    expect(connected.causes.at(-1)).toBe('failed');
 
     const failing = await offeredHost();
     failing.connection().setConnectionState('failed');
@@ -759,5 +789,805 @@ describe('runtime configuration and diagnostics (Phase 2D)', () => {
     await connection().resolveStats(report);
     await expect(late).resolves.toBeUndefined();
     await expect(session.getStats()).resolves.toBeUndefined();
+  });
+});
+
+const appBody: ApplicationBody = {
+  type: 'NOT_READY',
+  payload: { localSelectionId: null, reason: 'NO_MEDIA' },
+};
+function incomingApp(
+  sequence = 2,
+  context: object = {},
+  type = 'NOT_READY',
+  payload: object = appBody.payload,
+) {
+  return JSON.stringify({
+    protocolVersion: 1,
+    type,
+    sequence,
+    sentAt: 0,
+    payload: {
+      ...payload,
+      sessionId: SESSION_ID,
+      negotiationId: NEGOTIATION,
+      senderId: GUEST_ID,
+      recipientId: HOST_ID,
+      ...context,
+    },
+  });
+}
+async function appHost(connected = true, options: Parameters<typeof setup>[1] = {}) {
+  const received: ApplicationBody[] = [];
+  const h = setup('host', { ...options, onApplicationMessage: (body) => received.push(body) });
+  void h.session.start();
+  await flush();
+  await h.connection().settle('createOffer');
+  await h.connection().settle('setLocalDescription');
+  const channel = h.connection().channels[0];
+  if (!channel) throw new Error('no channel');
+  channel.open();
+  if (connected) {
+    const context = {
+      sessionId: SESSION_ID,
+      negotiationId: options.negotiationId ?? NEGOTIATION,
+      senderId: GUEST_ID,
+      recipientId: HOST_ID,
+    };
+    channel.receive(hello(0, context));
+    channel.receive(ready(1, context));
+  }
+  return { ...h, channel, received };
+}
+describe('peer application boundary', () => {
+  it('rejects application send and receive before the bidirectional handshake', async () => {
+    const { session, channel, received, states } = await appHost(false);
+    expect(session.sendApplicationMessage(appBody)).toBe(false);
+    expect(channel.sent.map((m) => m.type)).toEqual(['PEER_HELLO']);
+    channel.receive(incomingApp(0));
+    expect(received).toEqual([]);
+    expect(states.at(-1)).toEqual({ state: 'failed', failure: 'peer_protocol' });
+  });
+  it('one sequence spans handshake and applications; caller context cannot forge identities', async () => {
+    const { session, channel, received } = await appHost();
+    expect(
+      session.sendApplicationMessage({
+        ...appBody,
+        payload: { ...appBody.payload, recipientId: STRANGER_ID },
+      } as ApplicationBody),
+    ).toBe(true);
+    expect(channel.sent.map((m) => m.sequence)).toEqual([0, 1, 2]);
+    expect(channel.sent.at(-1)?.payload).toEqual({
+      ...appBody.payload,
+      sessionId: SESSION_ID,
+      negotiationId: NEGOTIATION,
+      senderId: HOST_ID,
+      recipientId: GUEST_ID,
+    });
+    channel.receive(incomingApp());
+    expect(received).toEqual([appBody]);
+    channel.receive(incomingApp(3));
+    expect(received).toHaveLength(2);
+  });
+  it.each([
+    ['session', { sessionId: OTHER_SESSION_ID }],
+    ['negotiation', { negotiationId: OTHER_NEGOTIATION }],
+    ['sender', { senderId: STRANGER_ID }],
+    ['recipient', { recipientId: STRANGER_ID }],
+  ])('fails closed on wrong application %s', async (_name, context) => {
+    const { channel, states, received } = await appHost();
+    channel.receive(incomingApp(2, context));
+    expect(states.at(-1)).toEqual({ state: 'failed', failure: 'peer_protocol' });
+    expect(received).toEqual([]);
+  });
+  it.each([1, 2])('rejects lower/duplicate application sequence %s', async (sequence) => {
+    const { channel, states, received } = await appHost();
+    channel.receive(incomingApp(2));
+    channel.receive(incomingApp(sequence));
+    expect(received).toHaveLength(1);
+    expect(states.at(-1)?.failure).toBe('peer_protocol');
+  });
+  it.each([
+    new ArrayBuffer(1),
+    incomingApp(2, {}, 'PLAY'),
+    incomingApp(2, {}, 'MEDIA_INFO', {}),
+    'x'.repeat(1025),
+  ])('refuses binary/unknown/malformed/oversized data after handshake', async (data) => {
+    const { channel, states, received } = await appHost();
+    channel.receive(data);
+    expect(received).toEqual([]);
+    expect(states.at(-1)?.failure).toBe('peer_protocol');
+  });
+  it('teardown detaches application callback and stale captured handlers do nothing', async () => {
+    const { session, channel, received } = await appHost();
+    const handler = channel.onmessage;
+    session.close();
+    expect(channel.onmessage).toBeNull();
+    handler?.call(
+      channel as unknown as RTCDataChannel,
+      new MessageEvent('message', { data: incomingApp() }),
+    );
+    expect(received).toEqual([]);
+    expect(session.sendApplicationMessage(appBody)).toBe(false);
+  });
+});
+
+describe('inbound peer application rate bound', () => {
+  const burst = PEER_APPLICATION_RATE_BURST;
+  const rate = PEER_APPLICATION_RATE_PER_SECOND;
+  function consumeBurst(channel: FakeDataChannel, context: object = {}) {
+    for (let i = 0; i < burst; i++) channel.receive(incomingApp(i + 2, context));
+  }
+
+  it('accepts the exact burst at one instant with the full allowance after handshake', async () => {
+    const { channel, received, session } = await appHost();
+    consumeBurst(channel);
+    expect(received).toHaveLength(burst);
+    expect(session.state).toBe('connected');
+  });
+
+  it('first excess message fails once, tears down, and makes all captured handlers powerless', async () => {
+    const { channel, connection, states, received, session } = await appHost();
+    const pc = connection();
+    const message = channel.onmessage;
+    const closed = channel.onclose;
+    const error = channel.onerror;
+    const connectionChanged = pc.onconnectionstatechange;
+    consumeBurst(channel);
+    const sends = channel.sent.length;
+    channel.receive(incomingApp(burst + 2));
+    expect(received).toHaveLength(burst);
+    expect(session.state).toBe('failed');
+    expect(states.filter((s) => s.state === 'failed')).toEqual([
+      { state: 'failed', failure: 'application_rate_limit' },
+    ]);
+    expect(channel.closed).toBe(true);
+    expect(pc.closed).toBe(true);
+    expect([
+      channel.onopen,
+      channel.onmessage,
+      channel.onclose,
+      channel.onerror,
+      pc.onicecandidate,
+      pc.onconnectionstatechange,
+      pc.ondatachannel,
+    ]).toEqual([null, null, null, null, null, null, null]);
+    for (let i = 0; i < 3; i++) {
+      message?.call(
+        channel.asChannel(),
+        new MessageEvent('message', {
+          data: incomingApp(burst + 3 + i),
+        }),
+      );
+      closed?.call(channel.asChannel(), new Event('close'));
+      error?.call(channel.asChannel(), new Event('error') as RTCErrorEvent);
+      connectionChanged?.call(
+        pc.asPeerConnection() as RTCPeerConnection,
+        new Event('connectionstatechange'),
+      );
+    }
+    expect(received).toHaveLength(burst);
+    expect(states.filter((s) => s.state === 'failed')).toHaveLength(1);
+    expect(channel.sent).toHaveLength(sends);
+    expect(session.sendApplicationMessage(appBody)).toBe(false);
+  });
+
+  it('refills exactly one second of messages, then refuses the next immediate message', async () => {
+    let now = 1000;
+    const { channel, received, states, session } = await appHost(true, { clock: () => now });
+    consumeBurst(channel);
+    now += 1000;
+    for (let i = 0; i < rate; i++) channel.receive(incomingApp(burst + 2 + i));
+    expect(received).toHaveLength(burst + rate);
+    expect(session.state).toBe('connected');
+    channel.receive(incomingApp(burst + rate + 2));
+    expect(received).toHaveLength(burst + rate);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('retains fractional refill deterministically across arrivals', async () => {
+    let now = 0;
+    const { channel, received, session, states } = await appHost(true, { clock: () => now });
+    consumeBurst(channel);
+    now = 187.5; // 1.5 tokens; one admitted leaves 0.5.
+    channel.receive(incomingApp(burst + 2));
+    now += 62.5; // Another 0.5 token allows exactly one more.
+    channel.receive(incomingApp(burst + 3));
+    expect(received).toHaveLength(burst + 2);
+    expect(session.state).toBe('connected');
+    channel.receive(incomingApp(burst + 4));
+    expect(received).toHaveLength(burst + 2);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('refuses admission below one full token', async () => {
+    let now = 0;
+    const { channel, received, states } = await appHost(true, { clock: () => now });
+    consumeBurst(channel);
+    now = 124; // 0.992 tokens.
+    channel.receive(incomingApp(burst + 2));
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('clamps refill to the burst capacity after an hour idle', async () => {
+    let now = 0;
+    const { channel, received, states, session } = await appHost(true, { clock: () => now });
+    consumeBurst(channel);
+    now = 3_600_000;
+    for (let i = 0; i < burst; i++) channel.receive(incomingApp(burst + 2 + i));
+    expect(received).toHaveLength(2 * burst);
+    expect(session.state).toBe('connected');
+    channel.receive(incomingApp(2 * burst + 2));
+    expect(received).toHaveLength(2 * burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('identical receiver timestamps never refill, regardless of peer sentAt', async () => {
+    const { channel, received, states } = await appHost(true, { clock: () => 1000 });
+    consumeBurst(channel);
+    channel.receive(incomingApp(burst + 2).replace('"sentAt":0', '"sentAt":9007199254740991'));
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('a backwards clock grants no refill and does not throw', async () => {
+    let now = 1000;
+    const { channel, received, states } = await appHost(true, { clock: () => now });
+    consumeBurst(channel);
+    now = 0;
+    expect(() => {
+      channel.receive(incomingApp(burst + 2));
+    }).not.toThrow();
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it('clock catch-up does not count a previously observed interval twice', async () => {
+    let now = 1000;
+    const { channel, received, states, session } = await appHost(true, { clock: () => now });
+    for (let i = 0; i < burst - 1; i++) channel.receive(incomingApp(i + 2));
+    now = 0;
+    channel.receive(incomingApp(burst + 1));
+    expect(session.state).toBe('connected');
+    now = 1000;
+    channel.receive(incomingApp(burst + 2));
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  const pair = {
+    localSelectionId: 'A'.repeat(22),
+    remoteSelectionId: 'B'.repeat(21) + 'A',
+  };
+  it.each([
+    [
+      'MEDIA_INFO',
+      {
+        selectionId: pair.localSelectionId,
+        fingerprintVersion: 1,
+        fingerprint: 'A'.repeat(43),
+        byteLength: 1,
+      },
+    ],
+    ['MEDIA_MATCH', { ...pair, fingerprint: 'A'.repeat(43) }],
+    ['MEDIA_MISMATCH', { ...pair, reason: 'IDENTITY_MISMATCH' }],
+    ['READY', { ...pair, fingerprint: 'A'.repeat(43), readinessId: 'A'.repeat(22) }],
+    ['NOT_READY', appBody.payload],
+  ])('counts valid %s against the same application bucket', async (type, payload) => {
+    const { channel, received, states } = await appHost();
+    consumeBurst(channel);
+    channel.receive(incomingApp(burst + 2, {}, type, payload));
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+
+  it.each([
+    ['binary', new ArrayBuffer(1)],
+    ['unknown', incomingApp(burst + 2, {}, 'PLAY')],
+    ['malformed JSON', '{'],
+    ['invalid payload', incomingApp(burst + 2, {}, 'MEDIA_INFO', {})],
+    ['oversized', 'x'.repeat(1025)],
+    ['version', incomingApp(burst + 2).replace('"protocolVersion":1', '"protocolVersion":2')],
+    ['session', incomingApp(burst + 2, { sessionId: OTHER_SESSION_ID })],
+    ['negotiation', incomingApp(burst + 2, { negotiationId: OTHER_NEGOTIATION })],
+    ['sender', incomingApp(burst + 2, { senderId: STRANGER_ID })],
+    ['recipient', incomingApp(burst + 2, { recipientId: STRANGER_ID })],
+    ['duplicate sequence', incomingApp(burst + 1)],
+    ['lower sequence', incomingApp(1)],
+    ['repeated handshake', ready(burst + 2)],
+  ])('keeps %s as peer_protocol even with no application tokens left', async (_name, data) => {
+    const { channel, received, states } = await appHost();
+    consumeBurst(channel);
+    channel.receive(data);
+    expect(received).toHaveLength(burst);
+    expect(states.at(-1)?.failure).toBe('peer_protocol');
+  });
+
+  it('a fresh PeerSession and negotiation starts with a full allowance after failure', async () => {
+    const old = await appHost();
+    consumeBurst(old.channel);
+    old.channel.receive(incomingApp(burst + 2));
+    expect(old.session.state).toBe('failed');
+    const fresh = await appHost(true, { negotiationId: OTHER_NEGOTIATION });
+    expect(fresh.connection()).not.toBe(old.connection());
+    expect(fresh.channel).not.toBe(old.channel);
+    consumeBurst(fresh.channel, { negotiationId: OTHER_NEGOTIATION });
+    expect(fresh.received).toHaveLength(burst);
+    expect(fresh.session.state).toBe('connected');
+    fresh.channel.receive(incomingApp(burst + 2, { negotiationId: OTHER_NEGOTIATION }));
+    expect(fresh.received).toHaveLength(burst);
+    expect(fresh.states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+});
+
+async function appGuest(options: Parameters<typeof setup>[1] = {}) {
+  const received: ApplicationBody[] = [];
+  const h = setup('guest', { ...options, onApplicationMessage: (body) => received.push(body) });
+  void h.session.acceptOffer('v=0\r\nremote-offer\r\n');
+  await flush();
+  await h.connection().settle('setRemoteDescription');
+  await h.connection().settle('createAnswer');
+  await h.connection().settle('setLocalDescription');
+  const channel = new FakeDataChannel(PEER_CONTROL_CHANNEL_LABEL);
+  h.connection().announceChannel(channel);
+  channel.open();
+  const context = {
+    senderId: HOST_ID,
+    recipientId: GUEST_ID,
+    sessionId: SESSION_ID,
+    negotiationId: NEGOTIATION,
+  };
+  channel.receive(hello(0, context));
+  channel.receive(ready(1, context));
+  return { ...h, channel, received, context };
+}
+const playbackPayload = {
+  localReadinessId: 'C'.repeat(21) + 'A',
+  remoteReadinessId: 'D'.repeat(21) + 'A',
+  localSelectionId: 'A'.repeat(22),
+  remoteSelectionId: 'B'.repeat(21) + 'A',
+  revision: 1,
+  positionMs: 2500,
+};
+describe('host-only playback transport boundary', () => {
+  it.each(['PLAY', 'PAUSE', 'SEEK'] as const)(
+    'host sends %s with injected context and shared sequence',
+    async (type) => {
+      const h = await appHost();
+      h.session.sendApplicationMessage(appBody);
+      expect(
+        h.session.sendApplicationMessage({ type, payload: playbackPayload } as ApplicationBody),
+      ).toBe(true);
+      expect(h.channel.sent.at(-1)).toMatchObject({
+        type,
+        sequence: 3,
+        payload: {
+          ...playbackPayload,
+          sessionId: SESSION_ID,
+          negotiationId: NEGOTIATION,
+          senderId: HOST_ID,
+          recipientId: GUEST_ID,
+        },
+      });
+    },
+  );
+  it.each(['PLAY', 'PAUSE', 'SEEK'] as const)(
+    'guest outbound %s refused without send',
+    async (type) => {
+      const h = await appGuest();
+      const before = h.channel.sent.length;
+      expect(
+        h.session.sendApplicationMessage({ type, payload: playbackPayload } as ApplicationBody),
+      ).toBe(false);
+      expect(h.channel.sent.length).toBe(before);
+    },
+  );
+  it.each(['PLAY', 'PAUSE', 'SEEK'] as const)(
+    'guest receives host %s with context projected out; stale handler powerless',
+    async (type) => {
+      const h = await appGuest();
+      h.channel.receive(incomingApp(2, h.context, type, playbackPayload));
+      expect(h.received).toEqual([{ type, payload: playbackPayload }]);
+      const handler = h.channel.onmessage;
+      h.session.close();
+      handler?.call(
+        h.channel.asChannel(),
+        new MessageEvent('message', { data: incomingApp(3, h.context, type, playbackPayload) }),
+      );
+      expect(h.received).toHaveLength(1);
+    },
+  );
+  it.each(['PLAY', 'PAUSE', 'SEEK'] as const)(
+    'host rejects guest %s before application dispatch',
+    async (type) => {
+      const h = await appHost();
+      h.channel.receive(incomingApp(2, {}, type, playbackPayload));
+      expect(h.received).toEqual([]);
+      expect(h.states.at(-1)?.failure).toBe('peer_protocol');
+    },
+  );
+  it('all nine applications share one bucket, handshake excluded', async () => {
+    const h = await appGuest({ clock: () => 0 });
+    const bodies = [
+      [
+        'MEDIA_INFO',
+        {
+          selectionId: playbackPayload.localSelectionId,
+          fingerprintVersion: 1,
+          fingerprint: 'A'.repeat(43),
+          byteLength: 1,
+        },
+      ],
+      [
+        'MEDIA_MATCH',
+        {
+          localSelectionId: playbackPayload.localSelectionId,
+          remoteSelectionId: playbackPayload.remoteSelectionId,
+          fingerprint: 'A'.repeat(43),
+        },
+      ],
+      [
+        'MEDIA_MISMATCH',
+        {
+          localSelectionId: playbackPayload.localSelectionId,
+          remoteSelectionId: playbackPayload.remoteSelectionId,
+          reason: 'IDENTITY_MISMATCH',
+        },
+      ],
+      [
+        'READY',
+        {
+          readinessId: playbackPayload.localReadinessId,
+          localSelectionId: playbackPayload.localSelectionId,
+          remoteSelectionId: playbackPayload.remoteSelectionId,
+          fingerprint: 'A'.repeat(43),
+        },
+      ],
+      ['NOT_READY', appBody.payload],
+      ['PLAY', playbackPayload],
+      ['PAUSE', playbackPayload],
+      ['SEEK', playbackPayload],
+      ['SYNC', syncHeartbeat],
+    ] as const;
+    for (let i = 0; i < 32; i++) {
+      const body = bodies[i % 9];
+      if (body) h.channel.receive(incomingApp(i + 2, h.context, body[0], body[1]));
+    }
+    expect(h.received).toHaveLength(32);
+    expect(h.session.state).toBe('connected');
+    h.channel.receive(incomingApp(34, h.context, 'PLAY', playbackPayload));
+    expect(h.states.at(-1)?.failure).toBe('application_rate_limit');
+  });
+  it.each(['PLAY', 'PAUSE', 'SEEK'])(
+    '%s consumes the existing bucket at exhaustion',
+    async (type) => {
+      const h = await appGuest({ clock: () => 0 });
+      for (let i = 0; i < 32; i++) h.channel.receive(incomingApp(i + 2, h.context));
+      h.channel.receive(incomingApp(34, h.context, type, playbackPayload));
+      expect(h.states.at(-1)?.failure).toBe('application_rate_limit');
+    },
+  );
+  it('malformed playback remains peer_protocol', async () => {
+    const h = await appGuest();
+    h.channel.receive(incomingApp(2, h.context, 'PLAY', { ...playbackPayload, revision: 0 }));
+    expect(h.states.at(-1)?.failure).toBe('peer_protocol');
+    expect(h.received).toEqual([]);
+  });
+});
+
+const syncPair = {
+  localSelectionId: playbackPayload.localSelectionId,
+  remoteSelectionId: playbackPayload.remoteSelectionId,
+  localReadinessId: playbackPayload.localReadinessId,
+  remoteReadinessId: playbackPayload.remoteReadinessId,
+  syncSequence: 1,
+};
+const syncHeartbeat = {
+  ...syncPair,
+  phase: 'HEARTBEAT',
+  revision: 1,
+  mode: 'paused',
+  positionMs: 2500,
+  capturedAtMs: 1000,
+  clockOffsetMs: null,
+  roundTripMs: null,
+} as const;
+const syncObservation = {
+  ...syncPair,
+  phase: 'OBSERVATION',
+  guestReceivedAtMs: 1000,
+  guestSentAtMs: 1000,
+} as const;
+describe('SYNC transport roles and shared rate budget', () => {
+  it.each(['host', 'guest'] as const)(
+    '%s sends only its authorized phase and receives only opposite phase without context',
+    async (role) => {
+      const h = role === 'host' ? await appHost() : await appGuest();
+      const outgoing = role === 'host' ? syncHeartbeat : syncObservation;
+      const incoming = role === 'host' ? syncObservation : syncHeartbeat;
+      const context = role === 'host' ? {} : { senderId: HOST_ID, recipientId: GUEST_ID };
+      expect(
+        h.session.sendApplicationMessage({ type: 'SYNC', payload: outgoing } as ApplicationBody),
+      ).toBe(true);
+      const before = h.channel.sent.length;
+      expect(
+        h.session.sendApplicationMessage({ type: 'SYNC', payload: incoming } as ApplicationBody),
+      ).toBe(false);
+      expect(h.channel.sent.length).toBe(before);
+      h.channel.receive(incomingApp(2, context, 'SYNC', incoming));
+      expect(h.received).toEqual([{ type: 'SYNC', payload: incoming }]);
+      const callback = h.channel.onmessage;
+      h.session.close();
+      callback?.call(
+        h.channel.asChannel(),
+        new MessageEvent('message', { data: incomingApp(3, context, 'SYNC', incoming) }),
+      );
+      expect(h.received).toHaveLength(1);
+    },
+  );
+  it.each(['host', 'guest'] as const)(
+    '%s inbound wrong phase fails peer_protocol before dispatch',
+    async (role) => {
+      const h = role === 'host' ? await appHost() : await appGuest();
+      h.channel.receive(
+        incomingApp(
+          2,
+          role === 'host' ? {} : { senderId: HOST_ID, recipientId: GUEST_ID },
+          'SYNC',
+          role === 'host' ? syncHeartbeat : syncObservation,
+        ),
+      );
+      expect(h.received).toEqual([]);
+      expect(h.states.at(-1)?.failure).toBe('peer_protocol');
+    },
+  );
+  it.each(['host', 'guest'] as const)(
+    '%s SYNC consumes bucket; first valid over-limit terminates without dispatch',
+    async (role) => {
+      const h = role === 'host' ? await appHost() : await appGuest();
+      const context = role === 'host' ? {} : { senderId: HOST_ID, recipientId: GUEST_ID };
+      // Interleave setup and SYNC, proving no separate bypass bucket for either phase.
+      for (let i = 0; i < 32; i++)
+        h.channel.receive(
+          incomingApp(
+            i + 2,
+            context,
+            i % 2 ? 'SYNC' : 'NOT_READY',
+            i % 2 ? (role === 'host' ? syncObservation : syncHeartbeat) : appBody.payload,
+          ),
+        );
+      expect(h.received).toHaveLength(32);
+      h.channel.receive(
+        incomingApp(34, context, 'SYNC', role === 'host' ? syncObservation : syncHeartbeat),
+      );
+      expect(h.received).toHaveLength(32);
+      expect(h.states.at(-1)?.failure).toBe('application_rate_limit');
+    },
+  );
+  it.each(['host', 'guest'] as const)(
+    '%s legitimate 2Hz SYNC remains under sustained 8/s budget for simulated ten minutes',
+    async (role) => {
+      let now = 0;
+      const h =
+        role === 'host'
+          ? await appHost(true, { clock: () => now })
+          : await appGuest({ clock: () => now });
+      const context = role === 'host' ? {} : { senderId: HOST_ID, recipientId: GUEST_ID };
+      for (let i = 0; i < 1200; i++) {
+        now += 500;
+        h.channel.receive(
+          incomingApp(i + 2, context, 'SYNC', role === 'host' ? syncObservation : syncHeartbeat),
+        );
+      }
+      expect(h.received).toHaveLength(1200);
+      expect(h.session.state).toBe('connected');
+      h.session.close();
+    },
+  );
+});
+
+describe('transient disconnect grace (Phase 3 recovery hardening)', () => {
+  /** A host session through the handshake, on fake timers. */
+  async function connectedHost() {
+    const timers = new FakeTimers();
+    const harness = setup('host', { timers });
+    void harness.session.start();
+    await flush();
+    await harness.connection().settle('createOffer');
+    await harness.connection().settle('setLocalDescription');
+    void harness.session.acceptAnswer('v=0\r\nanswer\r\n');
+    await harness.connection().settle('setRemoteDescription');
+    const channel = harness.connection().channels[0];
+    if (channel === undefined) throw new Error('no channel');
+    channel.open();
+    harness.connection().setConnectionState('connected');
+    channel.receive(hello(0));
+    channel.receive(ready(1));
+    expect(harness.session.state).toBe('connected');
+    return { ...harness, channel, timers };
+  }
+
+  /** Timers that keep every task, cancelled or not, so a stale one can be run by hand. */
+  function capturingTimers() {
+    const tasks: { delayMs: number; task: () => void; cancelled: boolean }[] = [];
+    const timers: PeerTimers = {
+      schedule(delayMs, task) {
+        const entry = { delayMs, task, cancelled: false };
+        tasks.push(entry);
+        return () => {
+          entry.cancelled = true;
+        };
+      },
+    };
+    return { timers, tasks };
+  }
+
+  it('waits 5 seconds by default', () => {
+    expect(PEER_DISCONNECT_GRACE_MS).toBe(5000);
+  });
+
+  it('A: keeps the same session when the connection returns within the grace', async () => {
+    const { session, channel, connection, connections, states, signals, timers, recovered } =
+      await connectedHost();
+    const sentBefore = channel.sent.length;
+    const statesBefore = states.length;
+    connection().setConnectionState('disconnected');
+    expect(timers.pendingDelays).toStrictEqual([PEER_DISCONNECT_GRACE_MS]);
+    await timers.advance(4900);
+    expect(session.state).toBe('connected');
+    connection().setConnectionState('connected');
+    expect(timers.pendingCount).toBe(0);
+    expect(recovered()).toBe(1);
+    // Long after the grace would have ended, nothing has failed or restarted.
+    await timers.advance(60_000);
+    expect(session.state).toBe('connected');
+    expect(states).toHaveLength(statesBefore);
+    expect(connections).toHaveLength(1);
+    expect(connection().closed).toBe(false);
+    expect(channel.closed).toBe(false);
+    expect(connection().calls.filter((call) => call === 'createOffer')).toHaveLength(1);
+    expect(signals.filter((body) => body.type !== 'ICE_CANDIDATE')).toHaveLength(1);
+    // The same channel still carries application traffic, in sequence.
+    expect(
+      session.sendApplicationMessage({
+        type: 'NOT_READY',
+        payload: { localSelectionId: null, reason: 'USER' },
+      }),
+    ).toBe(true);
+    expect(channel.sent).toHaveLength(sentBefore + 1);
+    expect(channel.sent.at(-1)?.sequence).toBe(2);
+  });
+
+  it('B: fails exactly once as connection_lost when the disconnect outlasts the grace', async () => {
+    const { session, connection, channel, states, causes, timers, recovered } =
+      await connectedHost();
+    const statesBefore = states.length;
+    connection().setConnectionState('disconnected');
+    await timers.advance(PEER_DISCONNECT_GRACE_MS - 1);
+    expect(session.state).toBe('connected');
+    await timers.advance(1);
+    expect(states.slice(statesBefore)).toStrictEqual([
+      { state: 'failed', failure: 'connection_lost' },
+    ]);
+    expect(causes.at(-1)).toBe('disconnect_timeout');
+    expect(session.state).toBe('failed');
+    expect(connection().closed).toBe(true);
+    expect(channel.closed).toBe(true);
+    expect(recovered()).toBe(0);
+    // Nothing more, however the old connection reports afterwards.
+    connection().setConnectionState('failed');
+    connection().setConnectionState('connected');
+    await timers.advance(60_000);
+    expect(states.slice(statesBefore)).toHaveLength(1);
+    expect(timers.pendingCount).toBe(0);
+  });
+
+  it('C: fails at once when the connection fails during the grace, and cancels the timer', async () => {
+    const { connection, states, causes, timers } = await connectedHost();
+    const statesBefore = states.length;
+    connection().setConnectionState('disconnected');
+    await timers.advance(1000);
+    connection().setConnectionState('failed');
+    expect(states.slice(statesBefore)).toStrictEqual([
+      { state: 'failed', failure: 'connection_lost' },
+    ]);
+    expect(causes.at(-1)).toBe('failed');
+    expect(timers.pendingCount).toBe(0);
+    await timers.advance(PEER_DISCONNECT_GRACE_MS);
+    expect(states.slice(statesBefore)).toHaveLength(1);
+  });
+
+  it('D: schedules one timer however often disconnected is reported', async () => {
+    const { session, connection, states, timers } = await connectedHost();
+    const statesBefore = states.length;
+    connection().setConnectionState('disconnected');
+    await timers.advance(3000);
+    connection().setConnectionState('disconnected');
+    connection().setConnectionState('connecting');
+    connection().setConnectionState('disconnected');
+    expect(timers.pendingCount).toBe(1);
+    // The grace runs from the first report: a repeat does not extend it.
+    await timers.advance(2000);
+    expect(session.state).toBe('failed');
+    expect(states.slice(statesBefore)).toHaveLength(1);
+  });
+
+  it('E: a stale grace callback is powerless after the owner closed the session', async () => {
+    const { timers, tasks } = capturingTimers();
+    const harness = setup('host', { timers });
+    void harness.session.start();
+    await flush();
+    await harness.connection().settle('createOffer');
+    await harness.connection().settle('setLocalDescription');
+    harness.connection().setConnectionState('disconnected');
+    expect(tasks).toHaveLength(1);
+    harness.session.close();
+    expect(tasks[0]?.cancelled).toBe(true);
+    tasks[0]?.task();
+    expect(harness.states).toStrictEqual([]);
+    expect(harness.session.state).toBe('closed');
+  });
+
+  it('cancels a grace on every way the session ends, and a later timer is the only live one', async () => {
+    // Channel close during the grace fails at once, not after it.
+    const closing = await connectedHost();
+    const before = closing.states.length;
+    closing.connection().setConnectionState('disconnected');
+    closing.channel.remoteClose();
+    expect(closing.states.slice(before)).toStrictEqual([
+      { state: 'failed', failure: 'channel_closed' },
+    ]);
+    expect(closing.timers.pendingCount).toBe(0);
+
+    // A channel error, likewise.
+    const erring = await connectedHost();
+    erring.connection().setConnectionState('disconnected');
+    erring.channel.error();
+    expect(erring.states.at(-1)).toStrictEqual({ state: 'failed', failure: 'channel_closed' });
+    expect(erring.timers.pendingCount).toBe(0);
+
+    // A closed connection is a hard loss, not a disconnect.
+    const closed = await connectedHost();
+    closed.connection().setConnectionState('closed');
+    expect(closed.states.at(-1)).toStrictEqual({ state: 'failed', failure: 'connection_lost' });
+    expect(closed.causes.at(-1)).toBe('closed');
+
+    // The owner closing or replacing the session cancels it.
+    const replaced = await connectedHost();
+    replaced.connection().setConnectionState('disconnected');
+    replaced.session.close();
+    expect(replaced.timers.pendingCount).toBe(0);
+
+    // A grace stale from a recovered disconnect cannot fire for a later one.
+    const { timers, tasks } = capturingTimers();
+    const again = setup('host', { timers });
+    void again.session.start();
+    await flush();
+    await again.connection().settle('createOffer');
+    await again.connection().settle('setLocalDescription');
+    again.connection().setConnectionState('disconnected');
+    again.connection().setConnectionState('connected');
+    again.connection().setConnectionState('disconnected');
+    expect(tasks.map((task) => task.cancelled)).toStrictEqual([true, false]);
+    tasks[0]?.task();
+    expect(again.states).toStrictEqual([]);
+    tasks[1]?.task();
+    expect(again.states).toStrictEqual([{ state: 'failed', failure: 'connection_failed' }]);
+    expect(again.causes).toStrictEqual(['disconnect_timeout']);
+  });
+
+  it('treats a disconnect before the handshake completed as a connection failure after the grace', async () => {
+    const timers = new FakeTimers();
+    const harness = setup('guest', { timers });
+    void harness.session.acceptOffer('v=0\r\nremote-offer\r\n');
+    await flush();
+    await harness.connection().settle('setRemoteDescription');
+    await harness.connection().settle('createAnswer');
+    await harness.connection().settle('setLocalDescription');
+    harness.connection().setConnectionState('disconnected');
+    await timers.advance(PEER_DISCONNECT_GRACE_MS);
+    expect(harness.states.at(-1)).toStrictEqual({ state: 'failed', failure: 'connection_failed' });
+    expect(harness.causes.at(-1)).toBe('disconnect_timeout');
   });
 });

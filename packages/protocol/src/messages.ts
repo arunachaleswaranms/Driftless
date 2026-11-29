@@ -1,5 +1,8 @@
 import type { ErrorCode } from './errors.js';
 import type {
+  MediaSelectionId,
+  ReadinessId,
+  MediaFingerprint,
   InviteSecret,
   NegotiationId,
   ParticipantId,
@@ -159,6 +162,30 @@ export type RtcConfigMessage = Envelope<
   }
 >;
 
+// Recovery accounting (Phase 3 recovery hardening): client → server → the same client
+//
+// Signaling control metadata only: no description, candidate, address, or
+// media. A participant reports that its authenticated peer session for the
+// service's active negotiation reached the Driftless `connected` state, so
+// that both participants' reports together reset the bounded run of
+// negotiations without establishment. The service acknowledges a recorded
+// report, including a repeated one, to the reporting connection only.
+
+/**
+ * Either participant → service. This participant's peer session for the
+ * active negotiation completed the authenticated peer handshake.
+ */
+export type RtcEstablishedMessage = Envelope<
+  'RTC_ESTABLISHED',
+  { readonly negotiationId: NegotiationId }
+>;
+
+/** Service → the reporting participant. Its report for `negotiationId` is recorded. */
+export type RtcEstablishedAckMessage = Envelope<
+  'RTC_ESTABLISHED_ACK',
+  { readonly negotiationId: NegotiationId }
+>;
+
 export type NegotiationMessage =
   | RtcOfferMessage
   | RtcAnswerMessage
@@ -174,6 +201,7 @@ export type ClientMessage =
   | SessionResumeBeginMessage
   | SessionResumeProveMessage
   | RtcConfigRequestMessage
+  | RtcEstablishedMessage
   | NegotiationMessage;
 
 // Server → client
@@ -262,8 +290,10 @@ export type ParticipantSignalingState = (typeof PARTICIPANT_SIGNALING_STATES)[nu
  * whenever a participant must reconcile with it. `activeNegotiationId` is
  * the latest negotiation the service accepted, whether or not its peer
  * connection still works, and is null exactly when `negotiationCount` is 0.
- * `negotiationCount` counts the negotiations this membership has used, at
- * most `MAX_NEGOTIATIONS_PER_MEMBERSHIP`.
+ * `negotiationCount` counts the negotiations started since both participants
+ * last reported one established, at most
+ * `MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT`; it is 1 while the active
+ * negotiation is the established one.
  */
 export interface NegotiationSnapshot {
   readonly activeNegotiationId: NegotiationId | null;
@@ -346,6 +376,7 @@ export type ServerMessage =
   | SessionResumeChallengeMessage
   | SessionResumedMessage
   | RtcConfigMessage
+  | RtcEstablishedAckMessage
   | ErrorMessage
   | NegotiationMessage;
 
@@ -365,6 +396,7 @@ export const CLIENT_MESSAGE_TYPES = [
   'SESSION_RESUME_BEGIN',
   'SESSION_RESUME_PROVE',
   'RTC_CONFIG_REQUEST',
+  'RTC_ESTABLISHED',
   ...NEGOTIATION_MESSAGE_TYPES,
 ] as const satisfies readonly ClientMessage['type'][];
 
@@ -379,6 +411,7 @@ export const SERVER_MESSAGE_TYPES = [
   'SESSION_RESUME_CHALLENGE',
   'SESSION_RESUMED',
   'RTC_CONFIG',
+  'RTC_ESTABLISHED_ACK',
   'ERROR',
   ...NEGOTIATION_MESSAGE_TYPES,
 ] as const satisfies readonly ServerMessage['type'][];
@@ -416,10 +449,128 @@ export interface PeerHandshakePayload {
 
 export type PeerHelloMessage = Envelope<'PEER_HELLO', PeerHandshakePayload>;
 export type PeerReadyMessage = Envelope<'PEER_READY', PeerHandshakePayload>;
-export type PeerMessage = PeerHelloMessage | PeerReadyMessage;
+export const MEDIA_FINGERPRINT_VERSION = 1;
+export const MEDIA_FINGERPRINT_CHUNK_BYTES = 4 * 1024 * 1024;
+export const MAX_MEDIA_FINGERPRINT_CHUNKS = 4096;
+export const MAX_MEDIA_FINGERPRINT_BYTES =
+  MEDIA_FINGERPRINT_CHUNK_BYTES * MAX_MEDIA_FINGERPRINT_CHUNKS;
+export const NOT_READY_REASONS = [
+  'USER',
+  'NO_MEDIA',
+  'MEDIA_CHANGED',
+  'PEER_MEDIA_CHANGED',
+  'MEDIA_MISMATCH',
+  'LOCAL_MEDIA_ERROR',
+  'PLAYBACK_UNAVAILABLE',
+] as const;
+export type NotReadyReason = (typeof NOT_READY_REASONS)[number];
+export interface MediaIdentity {
+  readonly selectionId: MediaSelectionId;
+  readonly fingerprintVersion: typeof MEDIA_FINGERPRINT_VERSION;
+  readonly fingerprint: MediaFingerprint;
+  readonly byteLength: number;
+}
+export interface MediaPair {
+  readonly localSelectionId: MediaSelectionId;
+  readonly remoteSelectionId: MediaSelectionId;
+  readonly fingerprint: MediaFingerprint;
+}
+export type MediaInfoMessage = Envelope<'MEDIA_INFO', PeerHandshakePayload & MediaIdentity>;
+export type MediaMatchMessage = Envelope<'MEDIA_MATCH', PeerHandshakePayload & MediaPair>;
+export type MediaMismatchMessage = Envelope<
+  'MEDIA_MISMATCH',
+  PeerHandshakePayload & {
+    readonly localSelectionId: MediaSelectionId;
+    readonly remoteSelectionId: MediaSelectionId;
+    readonly reason: 'IDENTITY_MISMATCH';
+  }
+>;
+export type ReadyMessage = Envelope<
+  'READY',
+  PeerHandshakePayload & MediaPair & { readonly readinessId: ReadinessId }
+>;
+export type NotReadyMessage = Envelope<
+  'NOT_READY',
+  PeerHandshakePayload & {
+    readonly localSelectionId: MediaSelectionId | null;
+    readonly reason: NotReadyReason;
+  }
+>;
+export interface PlaybackPayload {
+  readonly localReadinessId: ReadinessId;
+  readonly remoteReadinessId: ReadinessId;
+  readonly localSelectionId: MediaSelectionId;
+  readonly remoteSelectionId: MediaSelectionId;
+  readonly revision: number;
+  readonly positionMs: number;
+}
+export type PlaybackMessage =
+  | Envelope<'PLAY', PeerHandshakePayload & PlaybackPayload>
+  | Envelope<'PAUSE', PeerHandshakePayload & PlaybackPayload>
+  | Envelope<'SEEK', PeerHandshakePayload & PlaybackPayload>;
+export type PlaybackBody = {
+  readonly type: PlaybackMessage['type'];
+  readonly payload: PlaybackPayload;
+};
+/** Arithmetic/resource bound, not a product session lifetime. */
+export const MAX_SYNC_CLOCK_MS = 1_000_000_000_000;
+export interface SyncActivation {
+  readonly localSelectionId: MediaSelectionId;
+  readonly remoteSelectionId: MediaSelectionId;
+  readonly localReadinessId: ReadinessId;
+  readonly remoteReadinessId: ReadinessId;
+  readonly syncSequence: number;
+}
+export type SyncHeartbeat = SyncActivation & {
+  readonly phase: 'HEARTBEAT';
+  readonly revision: number;
+  readonly mode: 'playing' | 'paused';
+  readonly positionMs: number;
+  readonly capturedAtMs: number;
+} & (
+    | { readonly clockOffsetMs: null; readonly roundTripMs: null }
+    | { readonly clockOffsetMs: number; readonly roundTripMs: number }
+  );
+export interface SyncObservation extends SyncActivation {
+  readonly phase: 'OBSERVATION';
+  readonly guestReceivedAtMs: number;
+  readonly guestSentAtMs: number;
+}
+export type SyncPayload = SyncHeartbeat | SyncObservation;
+export type SyncMessage = Envelope<'SYNC', PeerHandshakePayload & SyncPayload>;
+export type SyncBody = { readonly type: 'SYNC'; readonly payload: SyncPayload };
+export type ApplicationMessage =
+  | MediaInfoMessage
+  | MediaMatchMessage
+  | MediaMismatchMessage
+  | ReadyMessage
+  | NotReadyMessage
+  | PlaybackMessage
+  | SyncMessage;
+/** Context-free body; the transport supplies the authenticated peer context. */
+export type ApplicationBody = ApplicationMessage extends infer Message
+  ? Message extends SyncMessage
+    ? SyncBody
+    : Message extends ApplicationMessage
+      ? {
+          readonly type: Message['type'];
+          readonly payload: Omit<Message['payload'], keyof PeerHandshakePayload>;
+        }
+      : never
+  : never;
+export type PeerMessage = PeerHelloMessage | PeerReadyMessage | ApplicationMessage;
 export type PeerMessageType = PeerMessage['type'];
 
 export const PEER_MESSAGE_TYPES = [
   'PEER_HELLO',
   'PEER_READY',
+  'MEDIA_INFO',
+  'MEDIA_MATCH',
+  'MEDIA_MISMATCH',
+  'READY',
+  'NOT_READY',
+  'PLAY',
+  'PAUSE',
+  'SEEK',
+  'SYNC',
 ] as const satisfies readonly PeerMessage['type'][];
