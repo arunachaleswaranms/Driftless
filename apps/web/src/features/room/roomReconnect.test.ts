@@ -1,7 +1,9 @@
 import {
   MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
   PEER_CONTROL_CHANNEL_LABEL,
+  type ApplicationBody,
   type InviteSecret,
+  type MediaFingerprint,
   type NegotiationId,
   type ParticipantId,
   type ResumeChallenge,
@@ -10,6 +12,7 @@ import {
   type SessionId,
 } from '@driftless/protocol';
 import { describe, expect, it, vi } from 'vitest';
+import { command, FakePlaybackMedia, localId, readinessId, remoteId } from '../../test/playback.ts';
 import {
   FAKE_PROOF,
   FakeDataChannel,
@@ -21,6 +24,7 @@ import {
   peerMessage,
   remoteCandidate,
 } from '../../test/room.ts';
+import { PEER_DISCONNECT_GRACE_MS } from './peerSession.ts';
 import {
   HOST_RECOVERY_DELAY_MS,
   LEAVE_RETRY_DELAYS_MS,
@@ -45,7 +49,13 @@ const GUEST_RESUME = 'g'.repeat(44) as ResumeSecret;
 const CHALLENGE = 'c'.repeat(32) as ResumeChallenge;
 const OTHER = 'X'.repeat(24) as NegotiationId;
 
-function setup(options: { proveResume?: ProveResume } = {}) {
+function setup(
+  options: {
+    proveResume?: ProveResume;
+    clock?: () => number;
+    monotonicClock?: () => number;
+  } = {},
+) {
   const sockets: FakeWebSocket[] = [];
   const connections: FakePeerConnection[] = [];
   const timers = new FakeTimers();
@@ -69,7 +79,8 @@ function setup(options: { proveResume?: ProveResume } = {}) {
       return String(negotiations).padStart(24, 'N') as NegotiationId;
     },
     proveResume: options.proveResume ?? prover.prove,
-    clock: () => 0,
+    clock: options.clock ?? (() => 0),
+    ...(options.monotonicClock === undefined ? {} : { monotonicClock: options.monotonicClock }),
     timers,
   });
   const socket = () => {
@@ -149,8 +160,8 @@ async function connectHostSession(harness: Harness, guestId = GUEST_ID) {
   return { negotiationId, channel, pc, sent };
 }
 
-async function connectedHost() {
-  const harness = await guestJoins(await hostInRoom());
+async function connectedHost(prepared?: Harness) {
+  const harness = await guestJoins(await hostInRoom(prepared));
   const session = await connectHostSession(harness);
   expect(inRoom(harness.controller.getState()).peer?.connection).toBe('connected');
   return { harness, ...session };
@@ -258,6 +269,645 @@ function resumedPayload(
     peer: { participantId: HOST_ID, role: 'host' as const, signaling: peerSignaling },
   };
 }
+
+/** Controller time can reach a deadline before its scheduled callback is dispatched. */
+async function playingWhileReconnecting(role: 'host' | 'guest', leaseMs = 3_600_000) {
+  const clocks = { wall: 0, monotonic: 0 };
+  const harness = setup({ clock: () => clocks.wall, monotonicClock: () => clocks.monotonic });
+  let session: { negotiationId: NegotiationId; pc: FakePeerConnection; channel: FakeDataChannel };
+  if (role === 'host') {
+    harness.controller.createRoom();
+    harness.socket().open();
+    await flush();
+    harness.socket().deliver({
+      type: 'ROOM_CREATED',
+      payload: {
+        roomId: ROOM_ID,
+        sessionId: SESSION_ID,
+        inviteSecret: SECRET,
+        resumeSecret: HOST_RESUME,
+        participantId: HOST_ID,
+        role,
+        expiresAt: leaseMs,
+      },
+    });
+    await guestJoins(harness);
+    session = await connectHostSession(harness);
+  } else {
+    harness.controller.joinRoom(ROOM_ID, SECRET);
+    harness.socket().open();
+    await flush();
+    harness.socket().deliver({
+      type: 'ROOM_JOINED',
+      payload: {
+        roomId: ROOM_ID,
+        sessionId: SESSION_ID,
+        resumeSecret: GUEST_RESUME,
+        participantId: GUEST_ID,
+        role,
+        peer: { participantId: HOST_ID, role: 'host' },
+        expiresAt: leaseMs,
+      },
+    });
+    const negotiationId = idOf(1);
+    harness.socket().deliver({ type: 'RTC_OFFER', payload: { negotiationId, sdp: 'v=0\r\n' } });
+    session = { negotiationId, ...(await connectGuestSession(harness, negotiationId)) };
+  }
+  const { controller } = harness;
+  const { channel, negotiationId } = session;
+  let sequence = 2;
+  const incomingContext = {
+    sessionId: SESSION_ID,
+    negotiationId,
+    senderId: role === 'host' ? GUEST_ID : HOST_ID,
+    recipientId: role === 'host' ? HOST_ID : GUEST_ID,
+  };
+  const deliver = (body: ApplicationBody) => {
+    channel.receive(
+      JSON.stringify({
+        protocolVersion: 1,
+        type: body.type,
+        sequence: sequence++,
+        sentAt: 0,
+        payload: { ...body.payload, ...incomingContext },
+      }),
+    );
+  };
+  const sync = controller.localSync;
+  const video = new FakePlaybackMedia();
+  const fingerprint = 'A'.repeat(43) as MediaFingerprint;
+  const pair = { localSelectionId: remoteId, remoteSelectionId: localId };
+  sync.dispatch({ type: 'select', selectionId: localId, byteLength: 1 });
+  sync.dispatch({ type: 'fingerprint', selectionId: localId, fingerprint });
+  sync.dispatch({ type: 'playback', selectionId: localId, status: 'ready' });
+  sync.playback.attach(video, localId);
+  deliver({
+    type: 'MEDIA_INFO',
+    payload: { selectionId: remoteId, fingerprintVersion: 1, fingerprint, byteLength: 1 },
+  });
+  deliver({ type: 'MEDIA_MATCH', payload: { ...pair, fingerprint } });
+  await sync.playback.ready();
+  const ready = sync.getState().localReadinessId;
+  if (ready === null) throw new Error('Missing local readiness.');
+  const remoteReady = {
+    type: 'READY',
+    payload: { ...pair, fingerprint, readinessId: readinessId(50) },
+  } as const;
+  deliver(remoteReady);
+  const hostCommand = (type: 'PLAY' | 'PAUSE' | 'SEEK', revision: number, positionMs = 2500) =>
+    command(type, revision, positionMs, ready);
+  if (role === 'host') await sync.playback.play();
+  else {
+    deliver(hostCommand('PAUSE', 1));
+    deliver(hostCommand('PLAY', 2));
+  }
+  const heartbeat = (syncSequence: number, positionMs = 3000) => {
+    deliver({
+      type: 'SYNC',
+      payload: {
+        ...hostCommand('PLAY', 2, positionMs).payload,
+        phase: 'HEARTBEAT',
+        syncSequence,
+        mode: 'playing',
+        capturedAtMs: Math.floor(performance.now()),
+        clockOffsetMs: 0,
+        roundTripMs: 0,
+      },
+    });
+  };
+  expect(sync.getState()).toMatchObject({ connected: true, localReady: true, remoteReady: true });
+  expect(sync.playback.getState().authority).toMatchObject({
+    active: true,
+    mode: 'playing',
+    revision: 2,
+  });
+  expect(video.paused).toBe(false);
+  harness.socket().drop();
+  const scheduled = vi.spyOn(harness.timers, 'schedule');
+  const attempt = await attemptUntilProof(harness);
+  const retryTimeout = scheduled.mock.calls.find(
+    ([delay]) => delay === RESUME_ATTEMPT_TIMEOUT_MS,
+  )?.[1];
+  scheduled.mockRestore();
+  if (retryTimeout === undefined) throw new Error('Missing signaling attempt timeout.');
+  return {
+    ...session,
+    clocks,
+    harness,
+    controller,
+    sync,
+    video,
+    deliver,
+    hostCommand,
+    heartbeat,
+    attempt,
+    retryTimeout,
+  };
+}
+
+describe('P4A-F01 deadline ownership', () => {
+  it.each([-1, 0, 1])(
+    'sends the owned host heartbeat at retry deadline offset %i ms before its callback',
+    async (offset) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      try {
+        const f = await playingWhileReconnecting('host');
+        const ready = f.sync.getState();
+        const authority = f.sync.playback.getState().authority;
+        const pauses = f.video.pauses;
+        const plays = f.video.plays;
+        f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS + offset;
+        await vi.advanceTimersByTimeAsync(500);
+        const snapshot = {
+          sync: f.channel.sent
+            .filter((message) => message.type === 'SYNC')
+            .map(({ payload }) => payload.syncSequence),
+          ready: f.sync.getState().localReady,
+          active: f.sync.playback.getState().authority.active,
+          paused: f.video.paused,
+          timerCount: f.sync.playback.continuous.getState().timerCount,
+        };
+        expect(snapshot).toEqual({
+          sync: [1],
+          ready: true,
+          active: true,
+          paused: false,
+          timerCount: 1,
+        });
+        expect(f.sync.getState()).toBe(ready);
+        expect(f.sync.playback.getState().authority).toBe(authority);
+        expect(f.video.pauses).toBe(pauses);
+        expect(f.video.plays).toBe(plays);
+        expect(f.harness.connections).toEqual([f.pc]);
+        expect(f.channel.sent.at(-1)?.payload).toMatchObject({
+          negotiationId: f.negotiationId,
+          revision: 2,
+        });
+        if (offset < 0) f.clocks.monotonic += 1;
+        await f.harness.timers.advance(RESUME_ATTEMPT_TIMEOUT_MS);
+        expect(f.attempt.closeCalls).toEqual([4000]);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(f.channel.sent.filter((message) => message.type === 'SYNC')).toHaveLength(2);
+        f.controller.shutdown();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each([
+    ['host', 'channel close', 'channel_closed', null],
+    ['guest', 'channel error', 'channel_closed', null],
+    ['host', 'native failed', 'connection_lost', 'failed'],
+    ['guest', 'native closed', 'connection_lost', 'closed'],
+    ['host', 'grace callback', 'connection_lost', 'disconnect_timeout'],
+    ['guest', 'connected at grace equality', 'connection_lost', 'disconnect_timeout'],
+  ] as const)(
+    'handles %s %s when its notification wins the retry deadline',
+    async (role, event, failure, cause) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      try {
+        const f = await playingWhileReconnecting(role);
+        if (role === 'guest') {
+          f.heartbeat(1);
+          expect(f.video.playbackRate).toBe(1.05);
+        }
+        const pauses = f.video.pauses;
+        const staleClose = f.channel.onclose?.bind(f.channel.asChannel());
+        const atGrace = event === 'grace callback' || event === 'connected at grace equality';
+        const peerTimers = vi.spyOn(f.harness.timers, 'schedule');
+        if (atGrace) f.pc.setConnectionState('disconnected');
+        f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+        if (event === 'channel close') f.channel.remoteClose();
+        else if (event === 'channel error') f.channel.error();
+        else if (event === 'native failed') f.pc.setConnectionState('failed');
+        else if (event === 'native closed') f.pc.setConnectionState('closed');
+        else if (event === 'connected at grace equality') f.pc.setConnectionState('connected');
+        else {
+          // Dispatch the queued peer timer before the earlier-queued retry timer.
+          const [delay, callback] = peerTimers.mock.calls[0] ?? [];
+          expect(delay).toBe(PEER_DISCONNECT_GRACE_MS);
+          callback?.();
+        }
+        expect({
+          closed: f.pc.closed,
+          ready: f.sync.getState().localReady,
+          paused: f.video.paused,
+          losses: f.controller.getDiagnostics().recovery.sessionsLost,
+        }).toEqual({ closed: true, ready: false, paused: true, losses: 1 });
+        expect(f.channel.closed).toBe(true);
+        expect(f.sync.getState()).toMatchObject({ connected: false, remoteReady: false });
+        expect(f.video.pauses).toBe(pauses + 1);
+        expect(f.video.playbackRate).toBe(1);
+        expect(f.sync.playback.continuous.getState().timerCount).toBe(0);
+        expect(f.controller.getDiagnostics().recovery.lastLoss).toMatchObject({ failure, cause });
+        staleClose?.(new Event('close'));
+        f.pc.setConnectionState('failed');
+        expect(f.video.pauses).toBe(pauses + 1);
+        expect(f.controller.getDiagnostics().recovery.sessionsLost).toBe(1);
+        await f.harness.timers.advance(RESUME_ATTEMPT_TIMEOUT_MS);
+        expect(f.attempt.closeCalls).toEqual([4000]);
+        expect(f.harness.connections).toHaveLength(1);
+        f.controller.shutdown();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(['PLAY', 'PAUSE', 'SEEK'] as const)(
+    'accepts current host %s at the wall-clock retry deadline',
+    async (type) => {
+      const f = await playingWhileReconnecting('guest');
+      const ready = f.sync.getState();
+      f.clocks.wall = RESUME_ATTEMPT_TIMEOUT_MS;
+      f.deliver(f.hostCommand(type, 3, 4500));
+      expect(f.sync.playback.getState().authority).toMatchObject({ active: true, revision: 3 });
+      expect(f.video.currentTime).toBe(4.5);
+      expect(f.video.paused).toBe(type === 'PAUSE');
+      expect(f.sync.getState()).toBe(ready);
+      expect(
+        f.channel.sent.filter((message) => ['PLAY', 'PAUSE', 'SEEK'].includes(message.type)),
+      ).toEqual([]);
+      f.controller.shutdown();
+    },
+  );
+
+  it('receives a host heartbeat and replies on the current guest channel at retry equality', async () => {
+    const f = await playingWhileReconnecting('guest');
+    const authority = f.sync.playback.getState().authority;
+    f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+    f.heartbeat(1);
+    expect(f.channel.sent.at(-1)).toMatchObject({
+      type: 'SYNC',
+      payload: { phase: 'OBSERVATION', syncSequence: 1 },
+    });
+    expect(f.sync.playback.getState().authority).toBe(authority);
+    expect(f.video.playbackRate).toBe(1.05);
+    f.controller.shutdown();
+  });
+
+  it.each(['peer observation', 'retry callback', 'lifecycle revalidation'] as const)(
+    'keeps the host clock observation when %s runs first and rejects a stale signaling callback',
+    async (first) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      try {
+        const f = await playingWhileReconnecting('host');
+        const clock = f.sync.playback.continuous;
+        await vi.advanceTimersByTimeAsync(500);
+        const heartbeat = f.channel.sent.at(-1);
+        if (heartbeat?.type !== 'SYNC' || heartbeat.payload.phase !== 'HEARTBEAT')
+          throw new Error('Missing host heartbeat.');
+        const { localSelectionId, remoteSelectionId, localReadinessId, remoteReadinessId } =
+          heartbeat.payload;
+        const state = f.sync.getState();
+        const authority = f.sync.playback.getState().authority;
+        const oldMessage = f.attempt.onmessage?.bind(f.attempt as unknown as WebSocket);
+        f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+        if (first === 'retry callback') await f.harness.timers.advance(RESUME_ATTEMPT_TIMEOUT_MS);
+        else if (first === 'lifecycle revalidation') f.controller.resumeFromSuspension();
+        f.deliver({
+          type: 'SYNC',
+          payload: {
+            phase: 'OBSERVATION',
+            syncSequence: 1,
+            localSelectionId: remoteSelectionId,
+            remoteSelectionId: localSelectionId,
+            localReadinessId: remoteReadinessId,
+            remoteReadinessId: localReadinessId,
+            guestReceivedAtMs: 500,
+            guestSentAtMs: 500,
+          },
+        });
+        expect(clock.getState()).toMatchObject({ timerCount: 1, pendingCount: 0, sampleCount: 1 });
+        if (first === 'peer observation') {
+          expect(f.attempt.closeCalls).toEqual([]);
+          await f.harness.timers.advance(RESUME_ATTEMPT_TIMEOUT_MS);
+        }
+        expect(f.attempt.closeCalls).toEqual([4000]);
+        f.clocks.monotonic += 250;
+        const replacement = await attemptUntilProof(f.harness, 250);
+        oldMessage?.(
+          new MessageEvent('message', {
+            data: JSON.stringify({
+              protocolVersion: 1,
+              type: 'SESSION_RESUMED',
+              sequence: 1,
+              sentAt: 0,
+              payload: resumedPayload('host', { activeNegotiationId: f.negotiationId }),
+            }),
+          }),
+        );
+        expect(inRoom(f.controller.getState()).signaling).toBe('reconnecting');
+        replacement.deliver({
+          type: 'SESSION_RESUMED',
+          payload: resumedPayload('host', { activeNegotiationId: f.negotiationId }),
+        });
+        expect(inRoom(f.controller.getState()).signaling).toBe('connected');
+        expect(f.sync.getState()).toBe(state);
+        expect(f.sync.playback.getState().authority).toBe(authority);
+        expect(f.harness.connections).toEqual([f.pc]);
+        expect(f.video.paused).toBe(false);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(f.channel.sent.at(-1)).toMatchObject({
+          type: 'SYNC',
+          payload: { syncSequence: 2, revision: 2, negotiationId: f.negotiationId },
+        });
+        f.controller.shutdown();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('completes pending guest Ready preparation at retry equality on the same peer', async () => {
+    const f = await playingWhileReconnecting('guest');
+    const oldReady = f.sync.getState().localReadinessId;
+    f.sync.dispatch({ type: 'not-ready' });
+    let complete: (() => void) | undefined;
+    f.video.pendingPlay = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    const ready = f.sync.playback.ready();
+    f.clocks.wall = RESUME_ATTEMPT_TIMEOUT_MS;
+    complete?.();
+    await ready;
+    expect(f.sync.getState()).toMatchObject({
+      connected: true,
+      localReady: true,
+      remoteReady: true,
+    });
+    expect(f.sync.getState().localReadinessId).not.toBe(oldReady);
+    expect(f.channel.sent.at(-1)?.type).toBe('READY');
+    expect(f.harness.connections).toEqual([f.pc]);
+    expect(f.attempt.closeCalls).toEqual([]);
+    expect(f.video.paused).toBe(true);
+    f.controller.shutdown();
+  });
+
+  it('accepts renewed guest Ready at retry equality and publishes a paused host baseline', async () => {
+    const f = await playingWhileReconnecting('host');
+    const nextReady = readinessId(51);
+    f.deliver({
+      type: 'NOT_READY',
+      payload: { localSelectionId: remoteId, reason: 'USER' },
+    });
+    expect(f.sync.getState().remoteReady).toBe(false);
+    f.clocks.wall = RESUME_ATTEMPT_TIMEOUT_MS;
+    f.deliver({
+      type: 'READY',
+      payload: {
+        localSelectionId: remoteId,
+        remoteSelectionId: localId,
+        fingerprint: 'A'.repeat(43) as MediaFingerprint,
+        readinessId: nextReady,
+      },
+    });
+    expect(f.sync.getState().remoteReadinessId).toBe(nextReady);
+    expect(f.channel.sent.at(-1)).toMatchObject({ type: 'PAUSE', payload: { revision: 1 } });
+    expect(f.video.paused).toBe(true);
+    expect(f.harness.connections).toEqual([f.pc]);
+    expect(f.attempt.closeCalls).toEqual([]);
+    f.controller.shutdown();
+  });
+
+  it.each(['challenge', 'proof completion', 'resume result'] as const)(
+    'rejects a signaling %s at retry equality while keeping the current peer',
+    async (event) => {
+      let now = 0;
+      let completeProof: ((proof: typeof FAKE_PROOF) => void) | undefined;
+      const proveResume = vi.fn<ProveResume>(
+        () =>
+          new Promise((resolve) => {
+            completeProof = resolve;
+          }),
+      );
+      const { harness, pc, negotiationId } = await connectedHost(
+        setup({ monotonicClock: () => now, proveResume }),
+      );
+      harness.socket().drop();
+      await harness.timers.advance(0);
+      const attempt = harness.socket();
+      attempt.open();
+      await flush();
+      const challenge = () => {
+        attempt.deliver({ type: 'SESSION_RESUME_CHALLENGE', payload: { challenge: CHALLENGE } });
+      };
+      if (event !== 'challenge') challenge();
+      if (event === 'resume result') {
+        completeProof?.(FAKE_PROOF);
+        await flush();
+        expect(attempt.sentOfType('SESSION_RESUME_PROVE')).toHaveLength(1);
+      }
+      now = RESUME_ATTEMPT_TIMEOUT_MS;
+      if (event === 'challenge') challenge();
+      else if (event === 'proof completion') completeProof?.(FAKE_PROOF);
+      else
+        attempt.deliver({
+          type: 'SESSION_RESUMED',
+          payload: resumedPayload('host', { activeNegotiationId: negotiationId }),
+        });
+      await flush();
+      expect(proveResume).toHaveBeenCalledTimes(event === 'challenge' ? 0 : 1);
+      expect(attempt.sentOfType('SESSION_RESUME_PROVE')).toHaveLength(
+        event === 'resume result' ? 1 : 0,
+      );
+      expect(attempt.closeCalls).toEqual([4000]);
+      expect(inRoom(harness.controller.getState())).toMatchObject({
+        signaling: 'reconnecting',
+        peer: { connection: 'connected' },
+      });
+      expect(harness.connections).toEqual([pc]);
+      harness.controller.shutdown();
+    },
+  );
+
+  it('fences the local room when leave is the first event to observe retry equality', async () => {
+    const f = await playingWhileReconnecting('host');
+    f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+    f.controller.leaveRoom();
+    expect(f.controller.getState()).toEqual({ phase: 'leaving' });
+    expect(f.pc.closed).toBe(true);
+    expect(f.video.paused).toBe(true);
+    expect(f.sync.getState().localReady).toBe(false);
+    expect(f.attempt.closeCalls).toEqual([4000]);
+    const leave = await attemptUntilProof(f.harness, LEAVE_RETRY_DELAYS_MS[1]);
+    leave.deliver({
+      type: 'SESSION_RESUMED',
+      payload: resumedPayload('host', { activeNegotiationId: f.negotiationId }),
+    });
+    expect(leave.sentOfType('ROOM_LEAVE')).toHaveLength(1);
+    expect(f.controller.getState()).toEqual({ phase: 'leaving' });
+    leave.deliver({ type: 'ROOM_LEFT', payload: {} });
+    expect(f.controller.getState()).toEqual({ phase: 'idle', notice: 'left' });
+    expect(f.harness.connections).toEqual([f.pc]);
+    f.controller.shutdown();
+  });
+
+  it('ignores a queued retry delay cancelled by leave before the new attempt starts', async () => {
+    const f = await playingWhileReconnecting('guest');
+    const scheduled = vi.spyOn(f.harness.timers, 'schedule');
+    f.attempt.drop();
+    const oldDelay = scheduled.mock.calls[0]?.[1];
+    scheduled.mockRestore();
+    if (oldDelay === undefined) throw new Error('Missing retry delay.');
+    f.controller.leaveRoom();
+    oldDelay();
+    expect(f.harness.sockets).toHaveLength(2);
+    await f.harness.timers.advance(0);
+    expect(f.harness.sockets).toHaveLength(3);
+    expect(f.controller.getState()).toEqual({ phase: 'leaving' });
+    expect(f.pc.closed).toBe(true);
+    f.controller.shutdown();
+  });
+
+  it.each(['connected', 'failed', 'closed'] as const)(
+    'handles %s during disconnect grace while a signaling retry is active',
+    async (state) => {
+      const f = await playingWhileReconnecting('guest');
+      const ready = f.sync.getState();
+      f.pc.setConnectionState('disconnected');
+      f.clocks.monotonic = PEER_DISCONNECT_GRACE_MS - 1;
+      f.pc.setConnectionState(state);
+      if (state === 'connected') {
+        expect(f.pc.closed).toBe(false);
+        expect(f.sync.getState()).toBe(ready);
+        expect(f.controller.getDiagnostics().recovery).toMatchObject({
+          transientRecovered: 1,
+          sessionsLost: 0,
+        });
+      } else {
+        expect(f.pc.closed).toBe(true);
+        expect(f.video.paused).toBe(true);
+        expect(f.controller.getDiagnostics().recovery).toMatchObject({
+          transientRecovered: 0,
+          sessionsLost: 1,
+          lastLoss: { failure: 'connection_lost', cause: state },
+        });
+      }
+      expect(f.attempt.closeCalls).toEqual([]);
+      f.controller.shutdown();
+    },
+  );
+
+  it('settles grace on lifecycle return during the next retry and starts fresh playback only after new Ready', async () => {
+    const f = await playingWhileReconnecting('guest');
+    const oldReady = f.sync.getState().localReadinessId;
+    f.clocks.monotonic = 1000;
+    await f.harness.timers.advance(1000);
+    f.pc.setConnectionState('disconnected');
+    f.clocks.monotonic = 5000;
+    await f.harness.timers.advance(4000);
+    f.clocks.monotonic = 5250;
+    const replacement = await attemptUntilProof(f.harness, 250);
+    f.clocks.monotonic = 6000;
+    f.controller.resumeFromSuspension();
+    expect(f.pc.closed).toBe(true);
+    expect(f.sync.getState()).toMatchObject({
+      connected: false,
+      localReady: false,
+      remoteReady: false,
+    });
+    expect(f.controller.getDiagnostics().recovery).toMatchObject({
+      sessionsLost: 1,
+      lastLoss: { cause: 'disconnect_timeout' },
+    });
+    expect(replacement.closeCalls).toEqual([]);
+    replacement.deliver({
+      type: 'SESSION_RESUMED',
+      payload: resumedPayload('guest', { activeNegotiationId: f.negotiationId }),
+    });
+    expect(replacement.sentOfType('RTC_RECOVERY_REQUEST')).toHaveLength(1);
+    replacement.deliver({
+      type: 'RTC_RECOVER',
+      payload: { negotiationId: idOf(2), previousNegotiationId: f.negotiationId, sdp: 'v=0\r\n' },
+    });
+    const fresh = await connectGuestSession(f.harness, idOf(2));
+    expect(fresh.pc).not.toBe(f.pc);
+    expect(f.sync.getState()).toMatchObject({
+      connected: true,
+      localReady: false,
+      remoteReady: false,
+    });
+    expect(f.video.paused).toBe(true);
+    expect(f.sync.playback.getState().authority).toMatchObject({ active: false, mode: 'paused' });
+    const fingerprint = 'A'.repeat(43) as MediaFingerprint;
+    const pair = { localSelectionId: remoteId, remoteSelectionId: localId };
+    const secondPeer = (body: ApplicationBody, sequence: number) => {
+      fresh.channel.receive(
+        JSON.stringify({
+          protocolVersion: 1,
+          type: body.type,
+          sequence,
+          sentAt: 0,
+          payload: {
+            ...body.payload,
+            negotiationId: idOf(2),
+            sessionId: SESSION_ID,
+            recipientId: GUEST_ID,
+            senderId: HOST_ID,
+          },
+        }),
+      );
+    };
+    secondPeer(
+      {
+        type: 'MEDIA_INFO',
+        payload: { selectionId: remoteId, fingerprintVersion: 1, fingerprint, byteLength: 1 },
+      },
+      2,
+    );
+    secondPeer({ type: 'MEDIA_MATCH', payload: { ...pair, fingerprint } }, 3);
+    await f.sync.playback.ready();
+    const ready = f.sync.getState().localReadinessId;
+    expect(ready).not.toBeNull();
+    expect(ready).not.toBe(oldReady);
+    secondPeer(
+      { type: 'READY', payload: { ...pair, fingerprint, readinessId: readinessId(51) } },
+      4,
+    );
+    const baseline = command('PAUSE', 1, 3000, ready ?? readinessId(0));
+    secondPeer(
+      { ...baseline, payload: { ...baseline.payload, localReadinessId: readinessId(51) } },
+      5,
+    );
+    expect(f.sync.playback.getState().authority).toMatchObject({
+      active: true,
+      revision: 1,
+      mode: 'paused',
+    });
+    expect(f.video.paused).toBe(true);
+    expect(f.video.currentTime).toBe(3);
+    expect(f.controller.getDiagnostics().recovery.sessionsLost).toBe(1);
+    f.controller.shutdown();
+  });
+
+  it.each(['peer effect', 'retry callback', 'terminal event'] as const)(
+    'gives room expiry precedence when the %s observes the coincident deadlines',
+    async (first) => {
+      const f = await playingWhileReconnecting('guest', RESUME_ATTEMPT_TIMEOUT_MS);
+      const staleClose = f.channel.onclose?.bind(f.channel.asChannel());
+      f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS - 1;
+      f.deliver(f.hostCommand('SEEK', 3, 4500));
+      expect(f.video.currentTime).toBe(4.5);
+      f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+      if (first === 'peer effect') f.deliver(f.hostCommand('SEEK', 4, 6500));
+      else if (first === 'terminal event') f.channel.remoteClose();
+      else f.retryTimeout();
+      staleClose?.(new Event('close'));
+      f.deliver(f.hostCommand('PLAY', 5, 7000));
+      await f.harness.timers.advance(6000);
+      expect(f.controller.getState()).toEqual({ phase: 'idle', notice: 'room_expired' });
+      expect(f.attempt.closeCalls).toEqual([1000]);
+      expect(f.harness.sockets).toHaveLength(2);
+      expect(f.harness.timers.pendingCount).toBe(0);
+      expect(f.video.paused).toBe(true);
+      expect(f.video.currentTime).toBe(4.5);
+      expect(f.controller.getDiagnostics().recovery.sessionsLost).toBe(0);
+      f.controller.shutdown();
+    },
+  );
+});
 
 describe('signaling reconnect with a working data channel', () => {
   it('keeps the peer session, authenticates by proof, and restores the same membership', async () => {

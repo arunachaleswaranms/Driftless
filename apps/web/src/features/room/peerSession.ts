@@ -502,15 +502,17 @@ export class PeerSession {
   }
 
   #owns(connection: PeerConnectionLike): boolean {
-    return this.#live && this.#connection === connection && this.#mayAct();
+    return this.#connection === connection && this.#mayAct() && this.#connection === connection;
   }
 
   #mayAct(): boolean {
-    if (this.#options.mayAct?.() === false) return false;
-    if (
-      this.#disconnectDeadline !== undefined &&
-      this.#disconnectDeadline.remaining(this.#time()) <= 0
-    ) {
+    return this.#live && this.#options.mayAct?.() !== false && this.checkDisconnectDeadline();
+  }
+
+  /** Settles this peer's grace on activity or return from suspension. */
+  checkDisconnectDeadline(now = this.#time()): boolean {
+    if (!this.#live) return false;
+    if (this.#disconnectDeadline !== undefined && this.#disconnectDeadline.remaining(now) <= 0) {
       this.#connectionLost('disconnect_timeout');
       return false;
     }
