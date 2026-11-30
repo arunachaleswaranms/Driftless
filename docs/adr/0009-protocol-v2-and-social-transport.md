@@ -2,9 +2,11 @@
 
 ## Status
 
-**PROPOSED — AWAITING INDEPENDENT PHASE 4B IMPLEMENTATION REVIEW**
+**ACCEPTED — INDEPENDENT PHASE 4B IMPLEMENTATION REVIEW PASS**
 
 The decision implements D05–D12 from the [frozen Phase 4 design](../PHASE4_DESIGN.md#29-alternatives-and-design-decisions).
+
+The independent re-review accepted this decision for the Phase 4B software implementation at `0d1e71f68987dfa762c1ac6d9528451a4121ea91`. Integrated qualification, physical performance and public deployment readiness remain subject to their existing gates. See the [independent approval record](../evidence/phase4b/2026-11-30-independent-approval.md).
 
 ## Context
 

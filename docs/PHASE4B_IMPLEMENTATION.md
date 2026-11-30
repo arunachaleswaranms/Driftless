@@ -1,6 +1,6 @@
 # Phase 4B peer protocol and social state
 
-**IMPLEMENTED / P4B-F01 CORRECTION LOCALLY VERIFIED / AWAITING INDEPENDENT RE-REVIEW**
+**PHASE 4B — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS**
 
 ## Baseline
 
@@ -32,6 +32,8 @@ The compatibility script uses an archive of the exact v1 baseline and the curren
 
 The [original local verification](evidence/phase4b/2026-11-30-local-verification.md) is preserved. Independent review accepted 14 of 15 requirements on `5352d0222450bee46f449973f0a4afe018168d60` and withheld final approval for the medium P4B-F01 evidence gap in P4-REG-04. The correction verifies all eight loaded interruption combinations and the fractional-clock boundaries without production source changes. All 15 local rows pass on the corrected candidate. See the [P4B-F01 correction record](evidence/phase4b/2026-11-30-p4b-f01-correction.md).
 
-## Review
+## Independent approval
 
-Read the [protocol and scheduling contract](PHASE4_DESIGN.md#12-social-protocol-specification), this source and the [proposed ADR](adr/0009-protocol-v2-and-social-transport.md) together. Verify typed version failure before domain dispatch, browser handling of opaque upgrades, canonical reconstruction, both rate debits, pure projection, sequence progression across soft drops and pair ownership. Review native buffer, count, timer and cleanup observations with their fixture limits. Check the 4A deadline interleavings, re-Ready and paused baseline after recovery, and bounded policy termination. Physical timing, deployment-specific trust, external USB/CDP workload authorization, final composer and reaction controls, and the combined privacy and diagnostic gate remain future prerequisites.
+The independent re-review accepted all 15 mandatory software requirements on `0d1e71f68987dfa762c1ac6d9528451a4121ea91`. P4B-F01 is **CLOSED**, P4-REG-04 is **PASS**, and the fractional-clock observation is **RESOLVED**. ADR-0009 is **ACCEPTED**. The reviewer verified GitHub publication, source and the committed correction evidence. The application suites and exported report checksum are recorded local evidence. See the [independent approval](evidence/phase4b/2026-11-30-independent-approval.md) and [accepted ADR-0009](adr/0009-protocol-v2-and-social-transport.md).
+
+Phase 4A remains closed and Phase 4 remains **IN PROGRESS**. Phase 4C, Phase 4D, Phase 5 and Phase 6 are **NOT STARTED**. Phase 4C retains the final composer and social presentation, draft and focus lifecycle, accessible reaction controls, reduced motion, bounded diagnostic views, and combined privacy and diagnostics acceptance. Phase 4D retains the exact-candidate integrated and physical gates and their deployment and instrumentation prerequisites. See the [remaining qualification](evidence/phase4b/2026-11-30-independent-approval.md#remaining-qualification).
