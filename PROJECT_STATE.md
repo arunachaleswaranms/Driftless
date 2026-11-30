@@ -55,9 +55,9 @@ Phase 3 — Local Sync Mode: **MERGED / CLOSED / PASS**.
 - Approved Phase 3 head — `fd521b7428aaf271eb33cb875c12af37779ea20f`.
 - Final physical qualification evidence commit — `96af2f651e923f359ac7c38b236a590f74bb2ba2`. See the [Phase 3 qualification record](docs/PHASE3_QUALIFICATION.md).
 
-Phase 4 — Room Reliability & UX: **PHASE 4A P4A-F01 CORRECTION IMPLEMENTED / LOCAL VERIFICATION PASS / AWAITING INDEPENDENT RE-REVIEW**. Independent review requested changes on `0cdbe735de1718bb9af77d7e4ba8190b96c1b219`. The [correction evidence](docs/evidence/phase4a/2026-11-30-p4a-f01-correction.md) records the reproduction and exact ownership changes. ADR-0008 remains proposed. Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
+Phase 4 — Room Reliability & UX: **IN PROGRESS**. **PHASE 4A — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS** on `48efe7825e3ecfde1052e7556a39120c127dcf80`. All 18 mandatory Phase 4A software requirements are accepted. P4A-F01 is **CLOSED** and ADR-0008 is **ACCEPTED**. See the [independent approval record](docs/evidence/phase4a/2026-11-30-independent-approval.md) and [historical correction evidence](docs/evidence/phase4a/2026-11-30-p4a-f01-correction.md). Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
 
-Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4A is authorized on `phase/4-room-reliability-ux`, including [AC-4A-001](docs/PHASE4_DESIGN.md#36-approved-implementation-clarification-ac-4a-001). See the [Phase 4A implementation record](docs/PHASE4A_IMPLEMENTATION.md) and [local verification](docs/evidence/phase4a/2026-11-30-local-verification.md). Phases 4B, 4C, and 4D are **NOT STARTED**.
+Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4A was implemented on `phase/4-room-reliability-ux` under [AC-4A-001](docs/PHASE4_DESIGN.md#36-approved-implementation-clarification-ac-4a-001). See the [Phase 4A implementation record](docs/PHASE4A_IMPLEMENTATION.md) and [original local verification](docs/evidence/phase4a/2026-11-30-local-verification.md). Phases 4B, 4C, and 4D are **NOT STARTED**. Integrated and physical qualification remain Phase 4D gates.
 
 ### Recorded software baseline
 
@@ -568,7 +568,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently re-review the Phase 4A P4A-F01 correction on `phase/4-room-reliability-ux` against the frozen [Phase 4 design](docs/PHASE4_DESIGN.md) and the [correction verification record](docs/evidence/phase4a/2026-11-30-p4a-f01-correction.md). The Phase 4A gate remains open.
+Independently verify the Phase 4A documentation closure commit. After that verification and separate authorization, begin Phase 4B — Peer Protocol and Social State on the existing Phase 4 implementation branch, using the frozen architecture and AC-4A-001.
 
 ## Decisions That Must Not Be Accidentally Reverted
 

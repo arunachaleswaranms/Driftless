@@ -2,7 +2,9 @@
 
 ## Status
 
-**PROPOSED — AWAITING INDEPENDENT IMPLEMENTATION REVIEW**
+**ACCEPTED — INDEPENDENT PHASE 4A IMPLEMENTATION REVIEW PASS**
+
+The independent review accepted this ADR for corrected software candidate `48efe7825e3ecfde1052e7556a39120c127dcf80`. Public ingress deployment, verified source attribution and physical qualification remain prerequisites. See the [independent approval record](../evidence/phase4a/2026-11-30-independent-approval.md).
 
 D02 and D16 establish the architecture. AC-4A-001 clarifies how each listener handles client-source assertions. Production deployment remains a separate verification prerequisite.
 
