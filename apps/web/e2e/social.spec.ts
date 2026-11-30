@@ -5,6 +5,7 @@ import { build, createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { parsePeerMessage, SIGNALING_PATH } from '@driftless/protocol';
 import { expect, watchPage } from './support.ts';
+import { socialSlots } from './fixtures/loaded-social-recovery.ts';
 import { SIGNALING_ORIGIN, withSignaling } from './signalingFixture.ts';
 import {
   breakDataChannel,
@@ -212,25 +213,8 @@ async function profile(
   duration: number,
 ) {
   return peer.page.evaluate(
-    async ({ role, mode, duration }) => {
+    async ({ schedule, duration }) => {
       const reactions = ['thumbs_up', 'heart', 'laugh', 'surprise'] as const;
-      const host = role === 'host';
-      const spacing =
-        mode === 'typical' ? { CHAT: 5000, REACTION: 2000 } : { CHAT: 1000, REACTION: 1000 };
-      const offsets = { CHAT: host ? 100 : 350, REACTION: host ? 600 : 850 };
-      const schedule = (['CHAT', 'REACTION'] as const)
-        .flatMap((type) => {
-          const slots: { type: typeof type; due: number; ordinal: number }[] = [];
-          for (
-            let due = offsets[type], ordinal = 0;
-            due < duration;
-            due += spacing[type], ordinal += 1
-          ) {
-            slots.push({ type, due, ordinal });
-          }
-          return slots;
-        })
-        .sort((a, b) => a.due - b.due);
       const count = () => ({
         scheduled: 0,
         missed: 0,
@@ -240,7 +224,7 @@ async function profile(
       const tally = { CHAT: count(), REACTION: count() };
       const start = performance.now() + 100;
       for (const slot of schedule) {
-        const row = tally[slot.type];
+        const row = tally[slot.family];
         row.scheduled += 1;
         const due = start + slot.due;
         const delay = due - performance.now();
@@ -253,7 +237,7 @@ async function profile(
           continue;
         }
         const outcome =
-          slot.type === 'CHAT'
+          slot.family === 'CHAT'
             ? window.phase4bSocial.sendChat('"'.repeat(320))
             : window.phase4bSocial.sendReaction(
                 reactions[slot.ordinal % reactions.length] ?? 'thumbs_up',
@@ -266,7 +250,7 @@ async function profile(
       });
       return tally;
     },
-    { role, mode, duration },
+    { schedule: socialSlots(role, mode, duration), duration },
   );
 }
 
@@ -495,6 +479,7 @@ test('production preview contains no typed social test bridge', async ({ page })
   await page.goto('/');
   expect(await page.evaluate(() => Object.hasOwn(window, 'phase4bSocial'))).toBe(false);
   expect(await page.evaluate(() => Object.hasOwn(window, 'phase4bDispatches'))).toBe(false);
+  expect(await page.evaluate(() => Object.hasOwn(window, 'startPhase4bLoaded'))).toBe(false);
 });
 
 test('the live v2 peer frames remain within the actual transport ceiling', async ({
@@ -648,5 +633,302 @@ test('compressed typed arrivals and transient RTC callbacks preserve the active 
 declare global {
   interface Window {
     phase4bRelease: () => number;
+  }
+}
+
+type Offset = { lo: number; hi: number };
+type Phase = 'before' | 'during' | 'after';
+
+async function clockOffset(peer: Peer): Promise<Offset> {
+  let best = { lo: Number.NEGATIVE_INFINITY, hi: Number.POSITIVE_INFINITY };
+  for (let i = 0; i < 5; i++) {
+    const from = performance.now();
+    const pageTime = await peer.page.evaluate(() => performance.now());
+    const to = performance.now();
+    const current = { lo: pageTime - to, hi: pageTime - from };
+    if (current.hi - current.lo < best.hi - best.lo) best = current;
+  }
+  expect(best.hi - best.lo).toBeLessThanOrEqual(25);
+  return best;
+}
+
+function offsetWindow(first: Offset, last: Offset): Offset {
+  // The bounds must agree within the software fixture's 2 ms headroom.
+  expect(Math.max(first.lo, last.lo) - Math.min(first.hi, last.hi)).toBeLessThanOrEqual(2);
+  return { lo: Math.min(first.lo, last.lo) - 2, hi: Math.max(first.hi, last.hi) + 2 };
+}
+
+const clockMidpoint = ({ lo, hi }: Offset) => (lo + hi) / 2;
+
+function phaseOf(
+  at: number,
+  start: number,
+  end: number,
+  clock?: { actor: Offset; owner: Offset },
+): Phase {
+  if (!clock) return at < start ? 'before' : at < end ? 'during' : 'after';
+  // at belongs to the acting page. Translate the full uncertainty interval
+  // into the interrupted page's clock and treat ambiguous attribution as GAP.
+  const earliest = at - clock.actor.hi + clock.owner.lo;
+  const latest = at - clock.actor.lo + clock.owner.hi;
+  if (latest < start) return 'before';
+  if (earliest >= start && latest < end) return 'during';
+  if (earliest >= end) return 'after';
+  throw new Error('Clock uncertainty straddled an interruption boundary.');
+}
+
+function recorded<T>(value: T | null | undefined): T {
+  if (value == null) throw new Error('Required recovery evidence was not observed.');
+  return value;
+}
+
+for (const mode of ['typical', 'maximum'] as const) {
+  for (const role of ['host', 'guest'] as const) {
+    for (const kind of ['signaling', 'rtc'] as const) {
+      test(`P4B-F01 ${mode} ${role} ${kind} loaded recovery`, async ({
+        browser,
+        privateOrigin,
+        pageProblems,
+      }, testInfo) => {
+        test.setTimeout(35000);
+        const { host, guest } = await socialPair(browser, privateOrigin, pageProblems);
+        const peers = { host, guest };
+        for (const peer of [host, guest]) {
+          expect(await sendChat(peer)).toBe('handed_off');
+          const video = readFileSync(
+            new URL('./media/synthetic-320x180-10s.webm', import.meta.url),
+          );
+          await peer.page.locator('input[type=file]').setInputFiles({
+            name: 'loaded-recovery.webm',
+            mimeType: 'video/webm',
+            buffer: video,
+          });
+        }
+        await ready(host, guest);
+        await playing(host, guest);
+        for (const peer of [host, guest]) {
+          expect((await snapshot(peer)).history).toHaveLength(2);
+          await peer.page.evaluate((interruption) => {
+            window.startPhase4bLoaded(interruption);
+          }, kind);
+        }
+
+        const interrupted = peers[role];
+        const first = { host: await clockOffset(host), guest: await clockOffset(guest) };
+        const origin = performance.now() + 450;
+        const duration = 7300;
+        const start = {
+          host: origin + clockMidpoint(first.host),
+          guest: origin + clockMidpoint(first.guest),
+        };
+        const work = (side: 'host' | 'guest') =>
+          peers[side].page.evaluate(
+            ({ at, duration, slots }) => window.phase4bLoaded.run(at, duration, slots),
+            { at: start[side], duration, slots: socialSlots(side, mode, duration) },
+          );
+        const event = interrupted.page.evaluate(
+          ({ from, until }) => window.phase4bLoaded.interrupt(from, until),
+          {
+            from: start[role] + (kind === 'rtc' ? 3975 : 725),
+            until: kind === 'rtc' ? start[role] + 6475 : undefined,
+          },
+        );
+        await Promise.all([work('host'), work('guest'), event]);
+        // One bounded drain closes the accounting window, without replay or a late slot.
+        await wait(Math.max(0, origin + duration + 200 - performance.now()));
+        const offset = {
+          host: offsetWindow(first.host, await clockOffset(host)),
+          guest: offsetWindow(first.guest, await clockOffset(guest)),
+        };
+        const read = (peer: Peer) => peer.page.evaluate(() => window.phase4bLoaded.read());
+        const result = { host: await read(host), guest: await read(guest) };
+        const owner = result[role];
+        const matches = (event: (typeof owner.transitions)[number]) =>
+          kind === 'rtc'
+            ? event.peer === 'interrupted' && event.signaling === 'connected'
+            : event.signaling === 'reconnecting' && event.peer === 'connected';
+        const onset = recorded(owner.transitions.find(matches));
+        const recovery = recorded(
+          owner.transitions.find(
+            ({ at, signaling, peer }) =>
+              at > onset.at && signaling === 'connected' && peer === 'connected',
+          ),
+        );
+        const trigger = recorded(owner.trigger);
+        expect(onset.at).toBeGreaterThanOrEqual(trigger);
+        expect(recovery.at).toBeLessThan(recorded(owner.end));
+        if (kind === 'rtc') {
+          expect(recovery.at - trigger).toBeLessThan(5000);
+          expect(owner.depth).toEqual({ scheduled: 1, cancelled: 1, current: 0 });
+          expect(owner.transientRecoveries).toBe(1);
+          expect(owner.reactionsAtInterrupt).toBeGreaterThan(0);
+          expect(owner.reactionsAfterInterrupt).toBe(0);
+        } else {
+          const abandoned = recorded(owner.signaling.abandoned);
+          expect(owner.signaling.sockets).toBe(3);
+          expect(recorded(owner.signaling.heldOpen)).toBeGreaterThanOrEqual(trigger);
+          expect(abandoned.code).toBe(4000);
+          expect(abandoned.at - trigger).toBeGreaterThan(4900);
+          expect(abandoned.at).toBeLessThan(recovery.at);
+          expect(interrupted.frames.filter(({ socket }) => socket === 1)).toHaveLength(0);
+          expect(
+            interrupted.frames.some(
+              ({ socket, direction, text }) =>
+                socket === 2 && direction === 'received' && text.includes('"SESSION_RESUMED"'),
+            ),
+          ).toBe(true);
+          expect(recovery.at - onset.at).toBeGreaterThan(5000);
+        }
+
+        const peersEvidence = (['host', 'guest'] as const).map((side) => {
+          const other = side === 'host' ? 'guest' : 'host';
+          const data = result[side];
+          expect(Object.values(data.invariants).every(Boolean)).toBe(true);
+          expect(data).toMatchObject({
+            sameNegotiation: true,
+            consecutive: true,
+            pausedEvents: 0,
+            playing: true,
+            sessionsLost: 0,
+            peerGeneration: 1,
+            revision: 2,
+            heartbeatTimers: side === 'host' ? 1 : 0,
+            transientRecoveries: side === role && kind === 'rtc' ? 1 : 0,
+          });
+          const classify = (at: number) =>
+            phaseOf(
+              at,
+              onset.at,
+              recovery.at,
+              side === role ? undefined : { actor: offset[side], owner: offset[role] },
+            );
+          const classifyReceipt = (at: number) =>
+            phaseOf(
+              at,
+              onset.at,
+              recovery.at,
+              other === role ? undefined : { actor: offset[other], owner: offset[role] },
+            );
+          const trace = data.attempts.map((attempt) => {
+            const at = recorded(attempt.invoked);
+            const phase = classify(at);
+            const received = result[other].receives.filter(
+              ({ sequence }) => sequence === attempt.sequence,
+            );
+            const suppressed = other === role && kind === 'rtc';
+            if (kind === 'rtc' && side === role && phase === 'during') {
+              expect(attempt).toMatchObject({
+                outcome: 'unavailable',
+                sequence: null,
+                localChatDelta: 0,
+              });
+            } else {
+              expect(['handed_off', 'busy']).toContain(attempt.outcome);
+              expect(attempt.localChatDelta).toBe(
+                attempt.outcome === 'handed_off' && attempt.family === 'CHAT' ? 1 : 0,
+              );
+            }
+            const receipt = received[0];
+            if (attempt.outcome === 'handed_off') {
+              expect(received).toHaveLength(1);
+              const actual = recorded(receipt);
+              expect(actual).toMatchObject({
+                family: attempt.family,
+                validContext: true,
+                disposition:
+                  suppressed &&
+                  attempt.family === 'REACTION' &&
+                  classifyReceipt(actual.at) === 'during'
+                    ? 'interrupted_reaction'
+                    : 'dispatched',
+              });
+            } else expect(received).toHaveLength(0);
+            return {
+              ...attempt,
+              invoked: at - start[side],
+              phase,
+              receive: receipt
+                ? { ...receipt, at: receipt.at - start[other], phase: classifyReceipt(receipt.at) }
+                : null,
+            };
+          });
+          const overlap = trace.filter(({ phase }) => phase === 'during');
+          expect(trace.some(({ phase }) => phase === 'before')).toBe(true);
+          expect(trace.some(({ phase }) => phase === 'after')).toBe(true);
+          for (const family of ['CHAT', 'REACTION'] as const) {
+            const available = kind !== 'rtc' || side !== role;
+            expect(
+              overlap.some(
+                (slot) =>
+                  slot.family === family &&
+                  slot.outcome === (available ? 'handed_off' : 'unavailable') &&
+                  (!available || slot.receive?.phase === 'during'),
+              ),
+            ).toBe(true);
+          }
+          const handoffs = trace.filter(({ outcome }) => outcome === 'handed_off').length;
+          expect(data.sentSocial).toBe(handoffs);
+          expect(result[other].receives).toHaveLength(handoffs);
+          return {
+            role: side,
+            clockWidth: offset[side].hi - offset[side].lo,
+            profileStart: recorded(data.start) - start[side],
+            profileEnd: recorded(data.end) - start[side],
+            transitions: data.transitions.map((transition) => ({
+              ...transition,
+              at: transition.at - start[side],
+            })),
+            trace,
+            invariants: data.invariants,
+            peerGeneration: data.peerGeneration,
+            pairGeneration: data.pairGeneration,
+            revision: data.revision,
+            sameNegotiation: data.sameNegotiation,
+            sessionsLost: data.sessionsLost,
+            pausedEvents: data.pausedEvents,
+            heartbeatTimers: data.heartbeatTimers,
+          };
+        });
+        await testInfo.attach('loaded-recovery-matrix', {
+          contentType: ATTACHMENT_TYPE,
+          body: JSON.stringify({
+            mode,
+            role,
+            kind,
+            duration,
+            peers: peersEvidence,
+            interruption: {
+              trigger: trigger - start[role],
+              start: onset.at - start[role],
+              end: recovery.at - start[role],
+              validatedState: onset,
+              recoveredState: recovery,
+              depth: owner.depth,
+              reactionsAtInterrupt: owner.reactionsAtInterrupt,
+              reactionsAfterInterrupt: owner.reactionsAfterInterrupt,
+              signaling: {
+                heldOpen:
+                  owner.signaling.heldOpen === null ? null : owner.signaling.heldOpen - start[role],
+                abandoned:
+                  owner.signaling.abandoned === null
+                    ? null
+                    : {
+                        code: owner.signaling.abandoned.code,
+                        at: owner.signaling.abandoned.at - start[role],
+                      },
+                sockets: owner.signaling.sockets,
+              },
+            },
+          }),
+        });
+        await Promise.all(
+          [host, guest].map((peer) =>
+            peer.page.evaluate(() => {
+              window.phase4bLoaded.dispose();
+            }),
+          ),
+        );
+      });
+    }
   }
 }

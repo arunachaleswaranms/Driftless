@@ -2362,17 +2362,24 @@ describe('mobile stale-socket resume (Phase 3 recovery hardening)', () => {
 });
 
 describe('Phase 4B social pair ownership', () => {
-  it.each(['retry first', 'social first'])(
-    'preserves the P4A-F01 deadline, active peer and social when %s',
-    async (ordering) => {
+  it.each([
+    ['host', 'retry first'],
+    ['host', 'social first'],
+    ['guest', 'retry first'],
+    ['guest', 'social first'],
+  ] as const)(
+    'preserves the P4A-F01 deadline, active peer and social for %s when %s',
+    async (role, ordering) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
       try {
-        const f = await playingWhileReconnecting('host');
+        const f = await playingWhileReconnecting(role);
         const authority = f.sync.playback.getState().authority;
         const readiness = f.sync.getState();
         f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
         if (ordering === 'retry first') f.retryTimeout();
         expect(f.controller.social.sendChat('during retry equality')).toBe('handed_off');
+        expect(f.controller.social.sendReaction('heart')).toBe('handed_off');
+        expect(f.channel.sent.slice(-2).map(({ type }) => type)).toEqual(['CHAT', 'REACTION']);
         if (ordering === 'social first') f.retryTimeout();
         expect(f.attempt.closeCalls).toEqual([4000]);
         expect(f.controller.social.getSnapshot()).toMatchObject({

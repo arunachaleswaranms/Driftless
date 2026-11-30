@@ -1,6 +1,6 @@
 # Phase 4B peer protocol and social state
 
-**IMPLEMENTED / LOCAL VERIFICATION PASS / AWAITING INDEPENDENT REVIEW**
+**IMPLEMENTED / P4B-F01 CORRECTION LOCALLY VERIFIED / AWAITING INDEPENDENT RE-REVIEW**
 
 ## Baseline
 
@@ -18,7 +18,7 @@ Roster and negotiation state still come from authenticated signaling. The peer v
 
 ## Admission and ownership
 
-`PeerSession.sendSocialMessage` validates one compact frame, observes the channel buffer, jointly admits shared and family quota and hands the frame directly to the native channel. Preflight rejection preserves sequence and history. Native failure returns the fixed failed-handoff outcome and follows ordinary channel teardown. The send and receive clocks use local monotonic time. Social budgets are 3/2 shared and 2/1 per family, represented in millitokens. Receiver admission charges the existing 32/8 aggregate first. Soft drops charge aggregate and advance sequence while preserving Ready and authority. Pair policy is one recovery allowance for non-version faults. A repeated same-pair fault runs the existing bounded terminal leave. Confirmed peer VERSION uses terminal leave, and confirmed signaling VERSION cancels its incompatible socket and retries immediately.
+`PeerSession.sendSocialMessage` validates one compact frame, observes the channel buffer, jointly admits shared and family quota and hands the frame directly to the native channel. Preflight rejection preserves sequence and history. Native failure returns the fixed failed-handoff outcome and follows ordinary channel teardown. The send and receive clocks use local monotonic time. Social budgets are 3/2 shared and 2/1 per family. Accounting is scaled in millitokens and retains fractional values from the browser monotonic clock. Receiver admission charges the existing 32/8 aggregate first. Soft drops charge aggregate and advance sequence while preserving Ready and authority. Pair policy is one recovery allowance for non-version faults. A repeated same-pair fault runs the existing bounded terminal leave. Confirmed peer VERSION uses terminal leave, and confirmed signaling VERSION immediately cancels both its incompatible socket and pending retries.
 
 `SocialController` owns a current immutable view and a FIFO capped at 50 rows and 16,000 UTF-8 bytes. Each entry stores only direction and text. Reactions expire at 1,500 ms, evict oldest at three, and share one earliest-deadline timer. RoomController establishes the pair from the session and both participant IDs and advances its generation on pair changes. Peer callbacks carry the current PeerSession reference and match it again after deadline checks. Signaling-only loss keeps the working peer and social history. RTC interruption disables handoff, clears reactions, and admits current valid inbound chat. A fresh peer in the verified pair resets sequence, buckets and Ready, and keeps local history without replay. Replacement, room termination, leave, expiry and reload clear the pair. Peer setup or negotiation exhaustion clears content even when the pre-existing host room stays available for a future guest.
 
@@ -30,7 +30,7 @@ The compatibility script uses an archive of the exact v1 baseline and the curren
 
 ## Verification results
 
-All 15 mandatory rows passed local verification. The [verification record](evidence/phase4b/2026-11-30-local-verification.md) contains the exact commands, observations and limitations.
+The [original local verification](evidence/phase4b/2026-11-30-local-verification.md) is preserved. Independent review accepted 14 of 15 requirements on `5352d0222450bee46f449973f0a4afe018168d60` and withheld final approval for the medium P4B-F01 evidence gap in P4-REG-04. The correction verifies all eight loaded interruption combinations and the fractional-clock boundaries without production source changes. All 15 local rows pass on the corrected candidate. See the [P4B-F01 correction record](evidence/phase4b/2026-11-30-p4b-f01-correction.md).
 
 ## Review
 

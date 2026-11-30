@@ -8,6 +8,7 @@ import {
 } from '../../src/features/local-media/localMediaState.ts';
 import { RoomPanel } from '../../src/features/room/RoomPanel.tsx';
 import { createBrowserRoomController } from '../../src/features/room/browserRoomController.ts';
+import { loadedRecoveryObserver } from './loaded-social-recovery.ts';
 import type { SocialIntents } from '../../src/features/room/socialController.ts';
 
 declare global {
@@ -23,6 +24,9 @@ const root = document.getElementById('root');
 if (!root) throw new Error('Test mount point unavailable.');
 const room = createBrowserRoomController();
 window.phase4bSocial = room.social;
+window.startPhase4bLoaded = (kind) => {
+  window.phase4bLoaded = loadedRecoveryObserver(room, kind);
+};
 window.phase4bDispatches = { CHAT: 0, REACTION: 0 };
 let previous = room.social.getSnapshot();
 room.social.subscribe(() => {
