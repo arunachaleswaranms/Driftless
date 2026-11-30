@@ -57,6 +57,8 @@ Phase 3 — Local Sync Mode: **MERGED / CLOSED / PASS**.
 
 Phase 4 — Room Reliability & UX: **NOT STARTED / PREFLIGHT**. Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
 
+Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4 production implementation is **NOT STARTED**. Phase 4A awaits separate implementation authorization.
+
 ### Recorded software baseline
 
 The Phase 3 milestone verification recorded 315 protocol, 109 sync-engine, 222 signaling and 500 web tests passing (1,146 workspace), plus 14 qualification-tool tests and 76 Chromium E2E tests. There were zero failures, unexpected skips or retries. The production audit had zero vulnerabilities. The full audit recorded nine moderate development findings for `GHSA-g3hv-75wg-m249` and zero high or critical findings. See the [recorded verification](docs/TEST_PLAN.md#recorded-phase-3-milestone-pr-verification).
@@ -566,7 +568,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Complete independent review of the Phase 4.0 documentation reconciliation. Prepare the Phase 4 design after that review and separate authorization.
+Verify the committed Phase 4 architecture freeze independently through GitHub. After that verification and separate authorization, begin Phase 4A — Room Lifecycle and Invite Security on a dedicated implementation branch, using docs/PHASE4_DESIGN.md as the frozen implementation contract.
 
 ## Decisions That Must Not Be Accidentally Reverted
 
