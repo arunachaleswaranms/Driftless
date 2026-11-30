@@ -85,7 +85,7 @@ export function clientMessage(
   sequence: number,
   extra: object = {},
 ): string {
-  return JSON.stringify({ protocolVersion: 1, type, sequence, sentAt: 0, payload, ...extra });
+  return JSON.stringify({ protocolVersion: 2, type, sequence, sentAt: 0, payload, ...extra });
 }
 
 /**

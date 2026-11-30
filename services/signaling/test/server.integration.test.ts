@@ -423,7 +423,7 @@ describe('WebSocket upgrade policy', () => {
         resolve();
       });
       malformed.once('connect', () => {
-        malformed.write('GET /v1/signaling HTTP/1.1\r\nBad Header\r\n\r\n');
+        malformed.write('GET /v2/signaling HTTP/1.1\r\nBad Header\r\n\r\n');
       });
     });
     expect(server.connectionCount).toBe(0);
@@ -455,12 +455,20 @@ describe('WebSocket upgrade policy', () => {
   it('refuses other paths and any query string', async () => {
     const instance = await startServer();
     expect(await refusedUpgrade(instance.port, '/', ORIGIN)).toBe(404);
-    expect(await refusedUpgrade(instance.port, '/v1/signaling/extra', ORIGIN)).toBe(404);
-    expect(await refusedUpgrade(instance.port, '/v2/signaling', ORIGIN)).toBe(404);
+    expect(await refusedUpgrade(instance.port, '/v2/signaling/extra', ORIGIN)).toBe(404);
+    expect(await refusedUpgrade(instance.port, '/v3/signaling', ORIGIN)).toBe(404);
     expect(await refusedUpgrade(instance.port, `${SIGNALING_PATH}?roomId=x`, ORIGIN)).toBe(400);
     // WebSocket clients drop a bare '?', so send that upgrade request by hand.
     expect(await rawUpgradeStatus(instance.port, `${SIGNALING_PATH}?`, ORIGIN)).toBe(400);
     expect(await rawUpgradeStatus(instance.port, SIGNALING_PATH, ORIGIN)).toBe(101);
+  });
+
+  it('refuses the exact retired v1 route with HTTP 426 and allocates no membership or source key', async () => {
+    const { port, server } = await startServer();
+    expect(await rawUpgradeStatus(port, '/v1/signaling', ORIGIN)).toBe(426);
+    expect(server.connectionCount).toBe(0);
+    expect(server.roomCount).toBe(0);
+    expect(server.sourceKeyCount).toBe(0);
   });
 
   it('refuses connections beyond the connection bound', async () => {
@@ -886,7 +894,7 @@ describe('malformed and abusive input', () => {
   it('rejects invalid JSON safely', async () => {
     const { port } = await startServer();
     const client = await TestClient.open(port);
-    client.sendRaw('{"protocolVersion":1,');
+    client.sendRaw('{"protocolVersion":2,');
     await client.expectError('INVALID_MESSAGE', true);
     expect(client.raw.join('')).not.toMatch(/Unexpected|JSON|position/);
   });
@@ -894,7 +902,7 @@ describe('malformed and abusive input', () => {
   it('rejects unknown versions and closes the connection', async () => {
     const { port } = await startServer();
     const client = await TestClient.open(port);
-    client.send('ROOM_CREATE', {}, { protocolVersion: 2 });
+    client.send('ROOM_CREATE', {}, { protocolVersion: 1 });
     await client.expectError('UNSUPPORTED_PROTOCOL', false);
     expect((await client.closed).code).toBe(1002);
   });

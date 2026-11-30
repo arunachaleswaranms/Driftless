@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FakeWebSocket } from '../../test/room.ts';
 import { SignalingClient, type SignalingCloseReason } from './signalingClient.ts';
 
-const URL_ = 'ws://localhost:4173/v1/signaling';
+const URL_ = 'ws://localhost:4173/v2/signaling';
 const ROOM_ID = 'A'.repeat(21) + 'Q';
 const SECRET = 'B'.repeat(42) + 'E';
 
@@ -99,14 +99,14 @@ describe('SignalingClient', () => {
 
   it.each([
     ['malformed JSON', '{'],
-    ['an unknown type', '{"protocolVersion":1,"type":"PLAY","sequence":0,"sentAt":0,"payload":{}}'],
+    ['an unknown type', '{"protocolVersion":2,"type":"PLAY","sequence":0,"sentAt":0,"payload":{}}'],
     [
       'a client message type',
-      '{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{}}',
+      '{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{}}',
     ],
     [
       'an extra field',
-      '{"protocolVersion":1,"type":"ROOM_LEFT","sequence":0,"sentAt":0,"payload":{},"x":1}',
+      '{"protocolVersion":2,"type":"ROOM_LEFT","sequence":0,"sentAt":0,"payload":{},"x":1}',
     ],
     ['an oversized message', ' '.repeat(MAX_SIGNALING_MESSAGE_BYTES + 1)],
     ['binary data', new ArrayBuffer(4)],
@@ -115,7 +115,7 @@ describe('SignalingClient', () => {
     socket().deliverRaw(data);
     expect(messages).toStrictEqual([]);
     expect(closes).toStrictEqual(['protocol_error']);
-    expect(socket().closeCalls).toStrictEqual([1002]);
+    expect(socket().closeCalls).toStrictEqual([4002]);
     expect(client.isOpen).toBe(false);
     // Nothing after the failure reaches the owner.
     socket().deliver({ type: 'ROOM_LEFT', payload: {} });
@@ -127,13 +127,40 @@ describe('SignalingClient', () => {
   it('fails closed on a repeated or lower server sequence', async () => {
     const { socket, messages, closes } = await opened();
     socket().deliverRaw(
-      '{"protocolVersion":1,"type":"ROOM_LEFT","sequence":5,"sentAt":0,"payload":{}}',
+      '{"protocolVersion":2,"type":"ROOM_LEFT","sequence":5,"sentAt":0,"payload":{}}',
     );
     socket().deliverRaw(
-      '{"protocolVersion":1,"type":"ROOM_LEFT","sequence":5,"sentAt":0,"payload":{}}',
+      '{"protocolVersion":2,"type":"ROOM_LEFT","sequence":5,"sentAt":0,"payload":{}}',
     );
     expect(messages).toHaveLength(1);
     expect(closes).toStrictEqual(['protocol_error']);
+  });
+
+  it.each([
+    '{"protocolVersion":1,"body":{"untouched":true}}',
+    '{"protocolVersion":2,"type":"ERROR","sequence":0,"sentAt":0,"payload":{"code":"UNSUPPORTED_PROTOCOL","message":"Fixture","recoverable":false}}',
+  ])('ends on a confirmed version mismatch before domain dispatch', async (data) => {
+    const { client, socket, messages, closes } = await opened();
+    const current = socket();
+    current.deliverRaw(data);
+    current.deliver({ type: 'ROOM_LEFT', payload: {} });
+    current.drop();
+    expect(client.isOpen).toBe(false);
+    expect(messages).toEqual([]);
+    expect(closes).toEqual(['unsupported_protocol']);
+    expect(current.closeCalls).toEqual([4002]);
+  });
+
+  it('rejects a stale structured version error as a sequence error', async () => {
+    const { socket, messages, closes } = await opened();
+    socket().deliverRaw(
+      '{"protocolVersion":2,"type":"ROOM_LEFT","sequence":5,"sentAt":0,"payload":{}}',
+    );
+    socket().deliverRaw(
+      '{"protocolVersion":2,"type":"ERROR","sequence":5,"sentAt":0,"payload":{"code":"UNSUPPORTED_PROTOCOL","message":"Fixture","recoverable":false}}',
+    );
+    expect(messages).toHaveLength(1);
+    expect(closes).toEqual(['protocol_error']);
   });
 
   it('reports a dropped connection once and never reconnects', async () => {

@@ -24,6 +24,7 @@ import {
   PARTICIPANT_LEFT_REASONS,
   PARTICIPANT_SIGNALING_STATES,
   PROTOCOL_VERSION,
+  REACTION_IDS,
   ROOM_CLOSED_REASONS,
   type ClientMessage,
   type EmptyPayload,
@@ -53,6 +54,7 @@ import {
   type SessionResumeProveMessage,
 } from './messages.js';
 import { MAX_RTC_ICE_SERVERS, toRtcIceServer, type RtcIceServer } from './rtcConfig.js';
+import { isChatText } from './socialText.js';
 import {
   MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
   isSessionDescription,
@@ -74,7 +76,8 @@ export type ParseFailureReason =
   | 'unknown_type'
   | 'invalid_sequence'
   | 'invalid_sent_at'
-  | 'invalid_payload';
+  | 'invalid_payload'
+  | 'noncanonical_social';
 
 export interface ParseFailure {
   readonly ok: false;
@@ -129,17 +132,34 @@ export function parseServerMessage(text: string): ParseResult<ServerMessage> {
  * `MAX_PEER_MESSAGE_BYTES` of UTF-8, is rejected.
  */
 export function parsePeerMessage(text: string): ParseResult<PeerMessage> {
-  return parseMessage(text, MAX_PEER_MESSAGE_BYTES, PEER_DECODERS);
+  const parsed = parseMessage(text, MAX_PEER_MESSAGE_BYTES, PEER_DECODERS);
+  if (
+    parsed.ok &&
+    (parsed.message.type === 'CHAT' || parsed.message.type === 'REACTION') &&
+    text !== serializeMessage(parsed.message)
+  ) {
+    return failure('noncanonical_social');
+  }
+  return parsed;
 }
 
-/** Serializes a message. Only the envelope fields are written. */
+/** Writes the fixed envelope and, for social frames, the canonical payload. */
 export function serializeMessage(message: ClientMessage | ServerMessage | PeerMessage): string {
+  let payload = message.payload;
+  if (message.type === 'CHAT' || message.type === 'REACTION') {
+    const { sessionId, negotiationId, senderId, recipientId } = message.payload;
+    const context = { sessionId, negotiationId, senderId, recipientId };
+    payload =
+      message.type === 'CHAT'
+        ? { ...context, text: message.payload.text }
+        : { ...context, reaction: message.payload.reaction };
+  }
   return JSON.stringify({
     protocolVersion: message.protocolVersion,
     type: message.type,
     sequence: message.sequence,
     sentAt: message.sentAt,
-    payload: message.payload,
+    payload,
   });
 }
 
@@ -355,6 +375,18 @@ function decodePeerHandshake(value: unknown): PeerHandshakePayload | undefined {
 const PEER_DECODERS: DecoderTable<PeerMessage> = {
   PEER_HELLO: decodePeerHandshake,
   PEER_READY: decodePeerHandshake,
+  CHAT: (value) => {
+    const p = applicationObject(value, ['text']);
+    if (!p || !isChatText(p.text)) return undefined;
+    const context = peerContext(p);
+    return context && { ...context, text: p.text };
+  },
+  REACTION: (value) => {
+    const p = applicationObject(value, ['reaction']);
+    if (!p || !isOneOf(p.reaction, REACTION_IDS)) return undefined;
+    const context = peerContext(p);
+    return context && { ...context, reaction: p.reaction };
+  },
   MEDIA_INFO: (value) => {
     const p = applicationObject(value, [
       'selectionId',

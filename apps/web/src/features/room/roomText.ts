@@ -26,8 +26,9 @@ const ERROR_NOTICES: Partial<Record<RoomNotice, string>> = {
   session_unrecoverable:
     'Could not restore the room. Ask the host for a new invite or create a room.',
   connect_failed: 'Could not connect to the room service. Try again.',
-  protocol_error:
-    'The signaling service sent a message this version does not accept, so the connection was closed. Try again.',
+  protocol_error: 'The room connection received invalid data.',
+  version: 'This version cannot connect. Reload Driftless and try again.',
+  policy_end: 'The room connection ended after repeated connection errors.',
   room_unavailable: 'Could not join this room. Check the invite or ask the host for a current one.',
   room_full: 'Could not join this room. Check the invite or ask the host for a current one.',
   rate_limited: 'Room service is busy. Try again later.',
@@ -108,8 +109,8 @@ const PEER_FAILURES: Readonly<Record<PeerFailure, string>> = {
   unexpected_channel:
     'The other browser opened an unexpected channel, so the connection was closed.',
   peer_protocol: 'The other browser sent an unexpected message, so the connection was closed.',
-  application_rate_limit:
-    'The other browser sent too many application messages, so the connection was closed.',
+  unsupported_protocol: 'This version cannot connect. Reload Driftless and try again.',
+  application_rate_limit: 'The peer connection received more messages than it could process.',
   candidate_limit: 'The other browser sent too much connection data, so the connection was closed.',
   signaling_unavailable: 'Connection details could not be sent through the signaling service.',
   relay_unavailable:

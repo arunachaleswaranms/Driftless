@@ -28,7 +28,7 @@ const encoder = new TextEncoder();
 
 describe('RTC_ESTABLISHED and RTC_ESTABLISHED_ACK', () => {
   it('keep protocol version 1 and the four-negotiation consecutive bound', () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+    expect(PROTOCOL_VERSION).toBe(2);
     expect(MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT).toBe(4);
   });
 
@@ -49,7 +49,7 @@ describe('RTC_ESTABLISHED and RTC_ESTABLISHED_ACK', () => {
     expect(report).toStrictEqual({
       ok: true,
       message: {
-        protocolVersion: 1,
+        protocolVersion: 2,
         type: 'RTC_ESTABLISHED',
         sequence: 0,
         sentAt: 1_760_000_000_000,
@@ -102,7 +102,7 @@ describe('RTC_ESTABLISHED and RTC_ESTABLISHED_ACK', () => {
     for (const key of ['__proto__', 'constructor', 'prototype']) {
       expectInvalidPayload(
         parse(
-          `{"protocolVersion":1,"type":"${type}","sequence":0,"sentAt":0,"payload":{"negotiationId":"${NEGOTIATION_ID}","${key}":{}}}`,
+          `{"protocolVersion":2,"type":"${type}","sequence":0,"sentAt":0,"payload":{"negotiationId":"${NEGOTIATION_ID}","${key}":{}}}`,
         ),
       );
     }

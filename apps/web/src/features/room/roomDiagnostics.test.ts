@@ -70,7 +70,7 @@ function setup(
   const timers = new FakeTimers();
   let negotiations = 0;
   const controller = new RoomController({
-    signalingUrl: { ok: true, url: 'ws://localhost:4173/v1/signaling' },
+    signalingUrl: { ok: true, url: 'ws://localhost:4173/v2/signaling' },
     iceServers: { ok: true, iceServers: [BUILD_STUN] },
     ...(options.policy === undefined ? {} : { iceTransportPolicy: options.policy }),
     rtcConfigSource: options.source ?? 'service',

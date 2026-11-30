@@ -81,7 +81,8 @@ export function RoomPanel({ controller: provided }: RoomPanelProps) {
     if (document.activeElement === document.body) headingRef.current?.focus();
   }, [phase]);
 
-  const error = state.phase === 'idle' ? noticeError(state.notice) : null;
+  const error =
+    state.phase === 'idle' || state.phase === 'leaving' ? noticeError(state.notice ?? null) : null;
   const peerFailure =
     state.phase === 'in-room' && state.peer?.connection === 'failed'
       ? peerFailureText(state.role, state.peer.failure)

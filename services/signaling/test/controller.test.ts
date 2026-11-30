@@ -441,7 +441,7 @@ describe('abuse bounds', () => {
       expectError(guest.last(), 'INVALID_MESSAGE', true);
     }
     expect(guest.closes).toStrictEqual([]);
-    guest.sendRaw('{"protocolVersion":1}');
+    guest.sendRaw('{"protocolVersion":2}');
     expectError(guest.last(), 'INVALID_MESSAGE', false);
     expect(guest.closes).toStrictEqual([
       { code: CLOSE_CODES.POLICY_VIOLATION, reason: 'too many invalid messages' },
@@ -451,10 +451,18 @@ describe('abuse bounds', () => {
   });
 
   it('closes on an unsupported protocol version', () => {
-    const { connect } = harness();
+    const { connect, store, logger } = harness();
     const client = connect();
-    client.sendRaw(clientMessage('ROOM_CREATE', {}, 0, { protocolVersion: 2 }));
+    client.sendRaw(clientMessage('ROOM_CREATE', {}, 0, { protocolVersion: 1 }));
     expectError(client.last(), 'UNSUPPORTED_PROTOCOL', false);
+    const text = '{"protocolVersion":9007199254740991,"body":"untrusted-version-sentinel"}';
+    client.sendRaw(text);
+    client.send('ROOM_CREATE');
+    expect(client.received).toHaveLength(1);
+    expect(client.received[0]?.protocolVersion).toBe(2);
+    expect(client.closes).toHaveLength(1);
+    expect(store.roomCount).toBe(0);
+    expect(JSON.stringify(logger.events)).not.toContain('untrusted-version-sentinel');
     expect(client.closes[0]?.code).toBe(CLOSE_CODES.PROTOCOL_ERROR);
   });
 
@@ -593,7 +601,7 @@ describe('secret and identifier leakage', () => {
     const { connect } = harness();
     const client = connect();
     const marker = 'secret-marker-value';
-    client.sendRaw(`{"protocolVersion":1,"type":"${marker}","sequence":0,"sentAt":0,"payload":{}}`);
+    client.sendRaw(`{"protocolVersion":2,"type":"${marker}","sequence":0,"sentAt":0,"payload":{}}`);
     client.sendRaw(`{${marker}`);
     for (const text of client.raw) expect(text).not.toContain(marker);
   });

@@ -34,7 +34,7 @@ function setup() {
   const sockets: FakeWebSocket[] = [];
   const connections: FakePeerConnection[] = [];
   const controller = new RoomController({
-    signalingUrl: { ok: true, url: 'ws://localhost/v1/signaling' },
+    signalingUrl: { ok: true, url: 'ws://localhost/v2/signaling' },
     iceServers: { ok: true, iceServers: [] },
     createWebSocket: (url) => {
       const socket = new FakeWebSocket(url);
@@ -111,7 +111,7 @@ describe('RoomPanel', () => {
   it('opens nothing when rendered in StrictMode', () => {
     const create = vi.fn(() => new FakeWebSocket('x'));
     const controller = new RoomController({
-      signalingUrl: { ok: true, url: 'ws://localhost/v1/signaling' },
+      signalingUrl: { ok: true, url: 'ws://localhost/v2/signaling' },
       iceServers: { ok: true, iceServers: [] },
       createWebSocket: create,
       createPeerConnection: (configuration) =>

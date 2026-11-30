@@ -107,6 +107,7 @@ export class FakeWebSocket implements WebSocketLike {
 
 /** A deterministic RTCDataChannel. */
 export class FakeDataChannel {
+  bufferedAmount = 0;
   readyState: RTCDataChannelState = 'connecting';
   binaryType: BinaryType = 'blob';
   onopen: DataChannelLike['onopen'] = null;
@@ -387,9 +388,9 @@ export function remoteCandidate(index: number): IceCandidate {
 }
 
 /** A peer message as the other browser would send it. */
-export function peerMessage(
-  type: 'PEER_HELLO' | 'PEER_READY',
-  payload: import('@driftless/protocol').PeerHandshakePayload,
+export function peerMessage<Type extends PeerMessage['type']>(
+  type: Type,
+  payload: Extract<PeerMessage, { type: Type }>['payload'],
   sequence: number,
 ): string {
   return serializeMessage({
@@ -398,7 +399,7 @@ export function peerMessage(
     sequence,
     sentAt: 0,
     payload,
-  });
+  } as PeerMessage);
 }
 
 /**

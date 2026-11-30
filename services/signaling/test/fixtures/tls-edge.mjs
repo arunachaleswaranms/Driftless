@@ -41,7 +41,7 @@ edge.on('upgrade', (browser, downstream, buffered) => {
     reject(downstream);
     return;
   }
-  if (browser.url !== '/v1/signaling' || !downstream.remoteAddress) {
+  if (!['/v2/signaling', '/v1/signaling'].includes(browser.url) || !downstream.remoteAddress) {
     reject(downstream, 400);
     return;
   }

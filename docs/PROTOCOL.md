@@ -2,14 +2,15 @@
 
 ## Status
 
-This is the design specification for `protocolVersion: 1`.
+This specifies the implemented `protocolVersion: 2` signaling and peer envelopes.
 
 - **Implemented through Phase 2D:** the common JSON envelope; the client ↔ signaling-service room lifecycle messages (Phase 2A); the negotiation ID and the relayed WebRTC negotiation messages `RTC_OFFER`, `RTC_ANSWER`, `ICE_CANDIDATE`, and `ICE_COMPLETE`, and a two-message peer connection handshake on the data channel (Phase 2B); and the room session ID, the per-participant resume credential, challenge-response session resume (`SESSION_RESUME_BEGIN`, `SESSION_RESUME_CHALLENGE`, `SESSION_RESUME_PROVE`, `SESSION_RESUMED`), signaling presence (`ROOM_PARTICIPANT_CONNECTION`), the reconnect grace period, and fresh-negotiation peer recovery (`RTC_RECOVERY_REQUEST`, `RTC_RECOVER`) (Phase 2C); and the ICE server configuration request and answer, `RTC_CONFIG_REQUEST` and `RTC_CONFIG`, which carry short-lived TURN credentials to an authenticated room member (Phase 2D). All are strictly validated in [`packages/protocol/`](../packages/protocol/), specified exactly in [Implemented through Phase 2D](#implemented-through-phase-2d-signaling-rooms-negotiation-recovery-and-ice-configuration) below, and used by [`services/signaling/`](../services/signaling/) and the web client.
 - **Implemented in Phase 3A:** the peer-only MEDIA_INFO, MEDIA_MATCH, MEDIA_MISMATCH, READY and NOT_READY messages; media selection IDs, session-scoped fingerprint version 1, current-pair readiness and fresh-peer recovery semantics.
 - **Implemented in Phase 3B:** peer-only PLAY, PAUSE and SEEK with current-pair binding, logical revisions and integer milliseconds; host-only authority at PeerSession.
 - **Implemented in Phase 3C:** peer-only SYNC / HEARTBEAT and SYNC / OBSERVATION, bounded monotonic clock estimation and guest-only drift correction.
 - **Implemented in Phase 3 recovery hardening:** authenticated `RTC_ESTABLISHED` reports and idempotent `RTC_ESTABLISHED_ACK` acknowledgements for the active negotiation.
-- **Still conceptual:** social, transfer, Progressive Watch, and connection diagnostics (`CONNECTION_STATUS`) — and binary framing. Phase 2D connection diagnostics are browser-local and use no message: no diagnostic, statistic, candidate type, or path classification is ever sent to the service or the peer. Their wire representations are not frozen. Values that depend on benchmarking, including transport chunk size and future buffering thresholds, remain undecided. Phase 3C heartbeat and drift constants are provisional implementation choices, separate from 3D acceptance thresholds. The reconnect and recovery values below reflect Phase 2C with the Phase 3 hardening changes. They are provisional implementation bounds.
+- **Implemented in Phase 4B:** coordinated version 2 on both transports and canonical peer-only CHAT and REACTION.
+- **Still conceptual:** transfer, Progressive Watch, and connection diagnostics (`CONNECTION_STATUS`) — and binary framing. Phase 2D connection diagnostics are browser-local and use no message: no diagnostic, statistic, candidate type, or path classification is ever sent to the service or the peer. Their wire representations are not frozen. Values that depend on benchmarking, including transport chunk size and future buffering thresholds, remain undecided. Phase 3C heartbeat and drift constants are provisional implementation choices, separate from 3D acceptance thresholds. The reconnect and recovery values below reflect Phase 2C with the Phase 3 hardening changes. They are provisional implementation bounds.
 
 Implementing one subset does not freeze the rest of this conceptual protocol.
 
@@ -28,7 +29,7 @@ Conceptually, every control message contains:
 
 ```text
 {
-  protocolVersion: 1,
+  protocolVersion: 2,
   type: <known message type>,
   sequence: <monotonic sender/session sequence>,
   sentAt: <sender timestamp>,
@@ -36,7 +37,7 @@ Conceptually, every control message contains:
 }
 ```
 
-- `protocolVersion` identifies the contract version and is exactly `1` for this baseline.
+- `protocolVersion` identifies the contract version and is exactly `2` for this baseline.
 - `type` selects one known message schema.
 - `sequence` supports ordering, duplicate detection, and replay defense within a defined session scope.
 - `sentAt` remains diagnostic only through Phase 3C; synchronization uses separate local monotonic timestamps. It is not trusted as authorization or proof of freshness on its own.
@@ -46,7 +47,7 @@ Session, participant, correlation, and media identifiers are expected where need
 
 ## Implemented through Phase 2D: Signaling, Rooms, Negotiation, Recovery, and ICE Configuration
 
-This section is normative for the implemented subset. It covers traffic between a client and the signaling service over the `/v1/signaling` WebSocket, including the Phase 2D ICE server configuration, and the connection handshake on the peer data channel. Phase 3A adds the application messages specified below on that peer channel only.
+This section is normative for the implemented subset. It covers traffic between a client and the signaling service over the `/v2/signaling` WebSocket, including the Phase 2D ICE server configuration, and the connection handshake on the peer data channel. Phase 3A adds the application messages specified below on that peer channel only.
 
 The implemented subset is pre-release: the service and client ship together from this repository. Phase 2D added two message types without changing an existing one. Phase 2C changed some Phase 2A/2B shapes in place under `protocolVersion: 1` (new fields in `ROOM_CREATED`, `ROOM_JOINED`, `PEER_HELLO`, and `PEER_READY`; new reasons and an error code). The compatibility rules under [Versioning and Compatibility](#versioning-and-compatibility) apply from the first deployment.
 
@@ -54,7 +55,7 @@ The implemented subset is pre-release: the service and client ship together from
 
 ```text
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "type": <one of the message types below>,
   "sequence": <non-negative safe integer>,
   "sentAt": <non-negative safe integer, sender clock in ms since the Unix epoch>,
@@ -64,7 +65,7 @@ The implemented subset is pre-release: the service and client ship together from
 
 - A message is one UTF-8 JSON text of at most 32,768 encoded bytes (`MAX_SIGNALING_MESSAGE_BYTES`), in either direction. The bound counts UTF-8 bytes, exactly as the WebSocket frame carries them, not JavaScript string length; the shared parser enforces it itself, and the service's WebSocket payload limit is the same value. It was raised from Phase 2A's 4096 bytes so that a session description of up to `MAX_SDP_BYTES`, JSON-escaped, fits. This is a provisional implementation and security bound, not a benchmark-derived limit. Binary messages are never valid.
 - The root must be a plain object with exactly the five fields above. Unknown fields fail, at every level. No value is coerced.
-- `protocolVersion` must be exactly `1`. Any other non-negative integer is reported as `UNSUPPORTED_PROTOCOL`, checked before the other fields, because a future version may define a different envelope. Anything else is `INVALID_MESSAGE`.
+- `protocolVersion` must be exactly `2`. Any other non-negative safe integer is reported as `UNSUPPORTED_PROTOCOL`, checked before the other fields, because a future version may define a different envelope. Anything else is `INVALID_MESSAGE`.
 - `type` must be a known type for the direction of travel: a server type sent by a client is unknown.
 - `sequence` is scoped to one WebSocket connection and one direction. A client's sequences must strictly increase: a duplicate or lower value is rejected, and gaps are allowed. The server numbers its own messages on each connection from 0, incrementing by 1. Sequence orders messages; it does not authorize anything. A new connection, including one that resumes a membership, starts its own sequence space; see [Sequence reset](#sequence-reset).
 - `sentAt` is diagnostic only. It is never used for authorization, freshness, or expiry.
@@ -200,7 +201,7 @@ Messages use the common envelope, with `sequence` strictly increasing per channe
 | Code                   | Meaning                                                                                   |
 | ---------------------- | ----------------------------------------------------------------------------------------- |
 | `INVALID_MESSAGE`      | Not a valid message, a stale or duplicate sequence, or a binary message.                  |
-| `UNSUPPORTED_PROTOCOL` | A `protocolVersion` other than 1.                                                         |
+| `UNSUPPORTED_PROTOCOL` | A non-negative safe integer `protocolVersion` other than 2.                                                         |
 | `INVALID_STATE`        | Not allowed in the connection's current room state.                                       |
 | `ROOM_UNAVAILABLE`     | The room cannot be joined. Deliberately does not say why.                                 |
 | `ROOM_FULL`            | The room already has two participants (only after a correct secret).                      |
@@ -512,12 +513,11 @@ Playback commands are associated with an authoritative state revision or equival
 
 ### Social
 
-| Type | Purpose |
-| --- | --- |
-| `CHAT` | Carry a bounded plain-text room message. |
-| `REACTION` | Carry a bounded reaction chosen from an allowed representation. |
+The single reliable, ordered `driftless-control` channel carries CHAT and REACTION in both directions after the current authenticated handshake. Payload fields are `sessionId`, `negotiationId`, `senderId`, `recipientId`, then `text` for CHAT or `reaction` for REACTION. The shared transport sequence covers the handshake, Local Sync and social traffic. The parser compares social frames to compact ECMAScript JSON serialization of the validated canonical projection.
 
-Social messages have independent rate and size limits. They never grant playback authority or alter transfer state.
+CHAT preserves plain text and accepts 1–320 decoded UTF-8 bytes. The local intent normalizes CRLF or CR to LF. The wire rejects other C0/C1 controls, bidi controls, lone surrogates and Unicode whitespace-only strings. REACTION accepts `thumbs_up`, `heart`, `laugh` or `surprise`. Both families remain within the 1,024-byte peer cap. The maximum CHAT and REACTION frames occupy 899 and 276 bytes respectively at maximum integer widths. Other families keep decoded-field validation.
+
+The sender requires an empty reported native buffer and joint family and shared capacity. The receiver applies the 32/8 aggregate budget, then its separate social quotas. The receiver advances the sequence on a valid soft drop. Social projections contain content only, and have no path into Local Sync authority. See the exact wire fixtures and admission order in the [frozen design](PHASE4_DESIGN.md#12-social-protocol-specification).
 
 ### Transfer
 
@@ -572,10 +572,10 @@ The implemented `driftless-control` channel is ordered and reliable. Any future 
 
 ## Versioning and Compatibility
 
-Peers exchange capabilities before mode activation. A peer that cannot safely interpret the active protocol version or required message family must not join that mode. Future compatible additions may be negotiated, but silent reinterpretation of existing fields is forbidden. Breaking changes require a new protocol version and migration documentation.
+The deployed shell, service and peers use the same version. Version 2 admits no alternate route or capability negotiation. A typed incompatible signaling or peer envelope is terminal. A browser's ordinary failed upgrade reveals only a connection failure. See the [paired cutover and rollback](DEPLOYMENT.md#coordinated-protocol-cutover).
 
 ## Representation Still to Be Decided
 
 Phase 2A settled, for signaling only: hand-written strict validation in `packages/protocol` rather than a schema library, the room ID, invite secret, and participant ID encodings, and the signaling error codes. Phase 2B settled the negotiation message shapes and the negotiation ID, the provisional negotiation bounds, and the control channel's label and settings and its connection handshake. Phase 2C settled the session ID, the resume secret, challenge, and proof formats, the resume flow and its sequence reset, signaling presence, the connection-ending classification, and the recovery messages and negotiation bound; its timing values remain provisional. Phase 2D settled the ICE server configuration messages, their bounds, and the TURN credential derivation.
 
-Phase 3A settles media selection IDs, fingerprint version/format and bounded identity chunking, the five setup messages, and readiness invalidation/recovery. Phase 3B settles PLAY/PAUSE/SEEK payloads, logical revisions, paused activation, host roles, integer milliseconds and playback-unavailability withdrawal. Phase 3C settles the two-phase SYNC shape, bounded clock math and provisional correction policy. The following remain open: Phase 3D acceptance thresholds and qualification, social peer messages, binary framing, further channels, transfer identifiers and transport chunk size, acknowledgement strategy, future peer error vocabulary and product acceptance thresholds. Phase 0 evidence informs these decisions; later subsystem design and target-device/network qualification must settle them. Spike 0.7's laboratory wire format and one-part acknowledgement loop are not the production protocol.
+Phase 3A settles media selection IDs, fingerprint version/format and bounded identity chunking, the five setup messages, and readiness invalidation/recovery. Phase 3B settles PLAY/PAUSE/SEEK payloads, logical revisions, paused activation, host roles, integer milliseconds and playback-unavailability withdrawal. Phase 3C settles the two-phase SYNC shape, bounded clock math and provisional correction policy. Phase 4B implements version 2 and the bounded social peer families. Binary framing, further channels, transfer identifiers, transport chunk size and transfer acknowledgement strategy remain future design work.

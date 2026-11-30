@@ -5,8 +5,9 @@ import {
   type NegotiationId,
   type ParticipantId,
   type SessionId,
+  type SocialBody,
 } from '@driftless/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   FakeDataChannel,
   FakePeerConnection,
@@ -42,6 +43,8 @@ function setup(
   options: {
     signal?: (body: NegotiationBody) => boolean;
     onApplicationMessage?: (body: ApplicationBody) => void;
+    onSocialMessage?: (body: SocialBody) => void;
+    onSocialQuotaDrop?: (type: SocialBody['type']) => void;
     previousNegotiationId?: NegotiationId;
     configuration?: RTCConfiguration | (() => RTCConfiguration);
     clock?: () => number;
@@ -57,6 +60,8 @@ function setup(
   const session = new PeerSession({
     role,
     ...(options.onApplicationMessage ? { onApplicationMessage: options.onApplicationMessage } : {}),
+    ...(options.onSocialMessage ? { onSocialMessage: options.onSocialMessage } : {}),
+    ...(options.onSocialQuotaDrop ? { onSocialQuotaDrop: options.onSocialQuotaDrop } : {}),
     sessionId: SESSION_ID,
     negotiationId: options.negotiationId ?? NEGOTIATION,
     ...(options.previousNegotiationId === undefined
@@ -113,8 +118,8 @@ async function offeredHost() {
 }
 
 /** A guest session that has answered. */
-async function answeredGuest() {
-  const harness = setup('guest');
+async function answeredGuest(options?: Parameters<typeof setup>[1]) {
+  const harness = setup('guest', options);
   void harness.session.acceptOffer('v=0\r\nremote-offer\r\n');
   await flush();
   await harness.connection().settle('setRemoteDescription');
@@ -527,13 +532,13 @@ describe('control channel handshake', () => {
     ['malformed JSON', '{'],
     [
       'an unknown message',
-      '{"protocolVersion":1,"type":"PLAY","sequence":0,"sentAt":0,"payload":{}}',
+      '{"protocolVersion":2,"type":"PLAY","sequence":0,"sentAt":0,"payload":{}}',
     ],
     ['an oversized message', ' '.repeat(2000)],
     ['binary data', new ArrayBuffer(8)],
     [
       'a premature PEER_READY carrying the invite secret',
-      `{"protocolVersion":1,"type":"PEER_READY","sequence":0,"sentAt":0,"payload":{"inviteSecret":"x"}}`,
+      `{"protocolVersion":2,"type":"PEER_READY","sequence":0,"sentAt":0,"payload":{"inviteSecret":"x"}}`,
     ],
   ])('fails on %s', async (_name, data) => {
     const { channel, states, connection } = await hostWithOpenChannel();
@@ -803,7 +808,7 @@ function incomingApp(
   payload: object = appBody.payload,
 ) {
   return JSON.stringify({
-    protocolVersion: 1,
+    protocolVersion: 2,
     type,
     sequence,
     sentAt: 0,
@@ -1088,7 +1093,10 @@ describe('inbound peer application rate bound', () => {
     ['malformed JSON', '{'],
     ['invalid payload', incomingApp(burst + 2, {}, 'MEDIA_INFO', {})],
     ['oversized', 'x'.repeat(1025)],
-    ['version', incomingApp(burst + 2).replace('"protocolVersion":1', '"protocolVersion":2')],
+    [
+      'invalid version',
+      incomingApp(burst + 2).replace('"protocolVersion":2', '"protocolVersion":null'),
+    ],
     ['session', incomingApp(burst + 2, { sessionId: OTHER_SESSION_ID })],
     ['negotiation', incomingApp(burst + 2, { negotiationId: OTHER_NEGOTIATION })],
     ['sender', incomingApp(burst + 2, { senderId: STRANGER_ID })],
@@ -1589,5 +1597,310 @@ describe('transient disconnect grace (Phase 3 recovery hardening)', () => {
     await timers.advance(PEER_DISCONNECT_GRACE_MS);
     expect(harness.states.at(-1)).toStrictEqual({ state: 'failed', failure: 'connection_failed' });
     expect(harness.causes.at(-1)).toBe('disconnect_timeout');
+  });
+});
+
+const chatIntent = { type: 'CHAT', payload: { text: 'synthetic text' } } as const;
+const reactionIntent = { type: 'REACTION', payload: { reaction: 'heart' } } as const;
+const hostContext = {
+  sessionId: SESSION_ID,
+  negotiationId: NEGOTIATION,
+  senderId: HOST_ID,
+  recipientId: GUEST_ID,
+};
+const guestContext = {
+  sessionId: SESSION_ID,
+  negotiationId: NEGOTIATION,
+  senderId: GUEST_ID,
+  recipientId: HOST_ID,
+};
+
+function incomingSocial(sequence: number, body: SocialBody, context = guestContext) {
+  return peerMessage(body.type, { ...context, ...body.payload }, sequence);
+}
+
+describe('Phase 4B social transport', () => {
+  it('shares sequence with setup, rejects a busy channel or invalid input without allocating it, and distinguishes a native send failure', async () => {
+    const { session, channel, states } = await appHost();
+    channel.bufferedAmount = 1;
+    expect(session.sendSocialMessage(chatIntent)).toBe('busy');
+    expect(session.sendApplicationMessage(appBody)).toBe(true);
+    channel.bufferedAmount = 0;
+    expect(session.sendSocialMessage({ type: 'CHAT', payload: { text: ' ' } })).toBe('invalid');
+    expect(session.sendSocialMessage(chatIntent)).toBe('handed_off');
+    expect(session.sendSocialMessage(chatIntent)).toBe('handed_off');
+    expect(session.sendSocialMessage(chatIntent)).toBe('limited');
+    expect(session.sendSocialMessage(reactionIntent)).toBe('handed_off');
+    expect(session.sendSocialMessage(reactionIntent)).toBe('limited');
+    expect(channel.sent.map(({ sequence }) => sequence)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(channel.sent.at(-1)?.payload).toEqual({ ...hostContext, reaction: 'heart' });
+    expect(states.at(-1)?.state).toBe('connected');
+    const another = await appHost();
+    vi.spyOn(another.channel, 'send').mockImplementation(() => {
+      throw new Error('synthetic native error');
+    });
+    expect(another.session.sendSocialMessage(chatIntent)).toBe('native_failure');
+    expect(another.states.at(-1)?.failure).toBe('channel_closed');
+    expect(another.channel.sent.map(({ type }) => type)).toEqual(['PEER_HELLO', 'PEER_READY']);
+  });
+
+  it('rejects social before handshake and distinguishes old peer versions before dispatch', async () => {
+    const early = await appHost(false);
+    expect(early.session.sendSocialMessage(chatIntent)).toBe('unavailable');
+    early.channel.receive(incomingSocial(0, chatIntent));
+    expect(early.states.at(-1)?.failure).toBe('peer_protocol');
+    const current = await appHost();
+    current.channel.receive(
+      incomingSocial(2, chatIntent).replace('"protocolVersion":2', '"protocolVersion":1'),
+    );
+    expect(current.states.at(-1)?.failure).toBe('unsupported_protocol');
+    expect(current.received).toEqual([]);
+    expect(current.channel.closed).toBe(true);
+  });
+
+  it.each([
+    { sessionId: OTHER_SESSION_ID },
+    { negotiationId: OTHER_NEGOTIATION },
+    { senderId: STRANGER_ID },
+    { recipientId: STRANGER_ID },
+  ])('rejects canonical social with wrong authenticated context %o', async (wrong) => {
+    const seen = vi.fn<(body: SocialBody) => void>();
+    const harness = await appHost(true, { onSocialMessage: seen });
+    harness.channel.receive(incomingSocial(2, chatIntent, { ...guestContext, ...wrong }));
+    expect(seen).not.toHaveBeenCalled();
+    expect(harness.states.at(-1)?.failure).toBe('peer_protocol');
+  });
+
+  it('projects only content and charges aggregate even for quota drops while advancing the watermark', async () => {
+    const seen = vi.fn<(body: SocialBody) => void>();
+    const drop = vi.fn();
+    const { session, channel, received, states } = await appHost(true, {
+      onSocialMessage: seen,
+      onSocialQuotaDrop: drop,
+    });
+    const frames = [chatIntent, chatIntent, reactionIntent, reactionIntent, chatIntent];
+    frames.forEach((body, index) => {
+      channel.receive(incomingSocial(2 + index, body));
+    });
+    expect(seen.mock.calls.map(([body]) => body)).toEqual(frames.slice(0, 3));
+    expect(drop.mock.calls).toEqual([['REACTION'], ['CHAT']]);
+    expect(channel.sent).toHaveLength(2);
+    expect(session.state).toBe('connected');
+    for (let index = 0; index < 27; index++) channel.receive(incomingApp(7 + index));
+    expect(received).toHaveLength(27);
+    channel.receive(incomingApp(34));
+    expect(states.at(-1)?.failure).toBe('application_rate_limit');
+
+    const duplicate = await appHost();
+    frames.forEach((body, index) => {
+      duplicate.channel.receive(incomingSocial(2 + index, body));
+    });
+    duplicate.channel.receive(incomingSocial(6, chatIntent));
+    expect(duplicate.states.at(-1)?.failure).toBe('peer_protocol');
+  });
+
+  it('admits current incoming chat but suppresses reactions and sends during disconnect grace', async () => {
+    const seen = vi.fn();
+    const { session, channel, connection } = await appHost(true, { onSocialMessage: seen });
+    connection().setConnectionState('disconnected');
+    expect(session.sendSocialMessage(chatIntent)).toBe('unavailable');
+    channel.receive(incomingSocial(2, reactionIntent));
+    channel.receive(incomingSocial(3, chatIntent));
+    expect(seen.mock.calls).toEqual([[chatIntent]]);
+    connection().setConnectionState('connected');
+    expect(session.sendSocialMessage(reactionIntent)).toBe('handed_off');
+    expect(channel.sent.at(-1)?.sequence).toBe(2);
+  });
+});
+
+const localSelectionId = 'A'.repeat(22) as Extract<
+  ApplicationBody,
+  { type: 'SYNC' }
+>['payload']['localSelectionId'];
+const remoteSelectionId = 'B'.repeat(21).concat('A') as typeof localSelectionId;
+const localReadinessId = 'A'.repeat(22) as Extract<
+  ApplicationBody,
+  { type: 'SYNC' }
+>['payload']['localReadinessId'];
+const remoteReadinessId = 'B'.repeat(21).concat('A') as typeof localReadinessId;
+const activation = { localSelectionId, remoteSelectionId, localReadinessId, remoteReadinessId };
+
+type ScheduledBody =
+  { offset: number; application: ApplicationBody } | { offset: number; social: SocialBody };
+function senderSchedule(seconds: number): ScheduledBody[] {
+  const slots: ScheduledBody[] = [
+    { offset: 0, social: chatIntent },
+    { offset: 0, social: chatIntent },
+    { offset: 0, social: reactionIntent },
+  ];
+  for (let step = 1; step <= 2 * seconds; step += 1) {
+    slots.push({ offset: 500 * step, social: step % 2 ? reactionIntent : chatIntent });
+  }
+  for (let step = 0; step <= 2 * seconds; step += 1) {
+    slots.push({
+      offset: 500 * step,
+      application: {
+        type: 'SYNC',
+        payload: {
+          ...activation,
+          phase: 'HEARTBEAT',
+          syncSequence: step + 1,
+          revision: step === 0 ? 1 : 13,
+          mode: 'paused',
+          positionMs: step === 0 ? 0 : 400,
+          capturedAtMs: 500 * step,
+          clockOffsetMs: null,
+          roundTripMs: null,
+        },
+      },
+    });
+  }
+  const commands = ['PLAY', 'PAUSE', 'SEEK'] as const;
+  for (let index = 0; index < 12; index += 1) {
+    const type = commands[index % commands.length];
+    if (type === undefined) throw new Error('Missing command.');
+    slots.push({
+      offset: 20 * (index + 1),
+      application: {
+        type,
+        payload: {
+          ...activation,
+          revision: index + 2,
+          positionMs: 100 * Math.floor((index + 1) / 3),
+        },
+      },
+    });
+  }
+  return slots.sort((first, second) => first.offset - second.offset);
+}
+
+async function guestReceiver(clock: () => number) {
+  const dispatched = vi.fn();
+  const dropped = vi.fn();
+  const applications = vi.fn();
+  const guest = await answeredGuest({
+    clock,
+    onSocialMessage: dispatched,
+    onSocialQuotaDrop: dropped,
+    onApplicationMessage: applications,
+  });
+  const channel = new FakeDataChannel(PEER_CONTROL_CHANNEL_LABEL);
+  guest.connection().announceChannel(channel);
+  channel.open();
+  channel.receive(hello(0, hostContext));
+  channel.receive(ready(1, hostContext));
+  return { ...guest, channel, dispatched, dropped, applications };
+}
+
+describe('Phase 4B exact closed-interval congestion fixtures', () => {
+  it.each([
+    [1, 32, 0, 20, 0, false],
+    [1, 20, 0, 20, 0, false],
+    [1, 19, 0, 20, 0, true],
+    [4, 32, 0, 32, 0, false],
+    [4, 31, 0, 32, 0, true],
+    [4, 24, 1000, 32, 0, false],
+    [4, 23, 1000, 32, 0, true],
+    [1, 16, 0, 16, 500, false],
+    [1, 16, 0, 16, 375, true],
+    [4, 28, 0, 28, 500, false],
+    [4, 28, 0, 28, 375, true],
+  ] as const)(
+    '%is with initial %i, refill lead %i, split after %i with %ims refill (overflow %s)',
+    async (seconds, credit, before, firstBatch, gap, overflow) => {
+      let senderNow = 0;
+      const sender = await appHost(true, { clock: () => senderNow });
+      const priming = 32 - credit;
+      for (let index = 0; index < priming; index++) {
+        expect(sender.session.sendApplicationMessage(appBody)).toBe(true);
+      }
+      const slots = senderSchedule(seconds);
+      for (const slot of slots) {
+        senderNow = slot.offset;
+        if ('social' in slot)
+          expect(sender.session.sendSocialMessage(slot.social)).toBe('handed_off');
+        else expect(sender.session.sendApplicationMessage(slot.application)).toBe(true);
+      }
+      const drain = sender.channel.sentText.slice(2 + priming);
+      expect(drain).toHaveLength(seconds === 1 ? 20 : 32);
+      expect(slots.filter((slot) => 'social' in slot)).toHaveLength(seconds === 1 ? 5 : 11);
+      let receiverNow = 0;
+      const receiver = await guestReceiver(() => receiverNow);
+      for (const frame of sender.channel.sentText.slice(2, 2 + priming)) {
+        receiver.channel.receive(frame);
+      }
+      receiverNow = before;
+      for (const frame of drain.slice(0, firstBatch)) receiver.channel.receive(frame);
+      receiverNow += gap;
+      for (const frame of drain.slice(firstBatch)) receiver.channel.receive(frame);
+      expect(receiver.states.at(-1)?.failure).toBe(overflow ? 'application_rate_limit' : undefined);
+      expect(
+        receiver.applications.mock.calls.length +
+          receiver.dispatched.mock.calls.length +
+          receiver.dropped.mock.calls.length -
+          priming,
+      ).toBe(drain.length - Number(overflow));
+    },
+  );
+
+  it('models the 36-frame R1 counterexample as a full 32-token receiver failing frame 33', async () => {
+    const receiver = await guestReceiver(() => 0);
+    const control = senderSchedule(4).flatMap((slot) =>
+      'application' in slot ? [slot.application] : [],
+    );
+    const sync = control.filter((body) => body.type === 'SYNC').slice(0, 8);
+    const commands = control.filter((body) => body.type !== 'SYNC');
+    const social = Array.from({ length: 16 }, (_, index) =>
+      index % 2 ? chatIntent : reactionIntent,
+    );
+    const frames = [...social, ...sync, ...commands];
+    expect(frames).toHaveLength(36);
+    for (const [index, body] of frames.entries()) {
+      // Construct the modeled R1 arrival directly. These extra social
+      // frames deliberately exceed the approved v2 sender cap.
+      const frame = JSON.stringify({
+        protocolVersion: 2,
+        type: body.type,
+        sequence: index + 2,
+        sentAt: 0,
+        payload: { ...hostContext, ...body.payload },
+      });
+      receiver.channel.receive(frame);
+      if (index === 31) expect(receiver.session.state).toBe('connected');
+      if (index === 32) expect(receiver.states.at(-1)?.failure).toBe('application_rate_limit');
+    }
+    expect(receiver.applications).toHaveBeenCalledTimes(16);
+    expect(receiver.dispatched).toHaveBeenCalledTimes(3);
+    expect(receiver.dropped).toHaveBeenCalledTimes(13);
+    expect(receiver.states.filter(({ state }) => state === 'failed')).toHaveLength(1);
+  });
+
+  it('starts the partial social drain at exact CHAT 0, REACTION 1, shared 1 balances', async () => {
+    let now = 0;
+    const receiver = await guestReceiver(() => now);
+    let sequence = 2;
+    const act = (body: SocialBody) => {
+      receiver.channel.receive(incomingSocial(sequence++, body, hostContext));
+    };
+    // Exhaust reactions. After one second the shared bucket is full, and
+    // only one reaction token has refilled. Two chats leave exactly one shared.
+    act(reactionIntent);
+    act(reactionIntent);
+    now = 1000;
+    act(chatIntent);
+    act(chatIntent);
+    expect(receiver.dispatched).toHaveBeenCalledTimes(4);
+    [chatIntent, chatIntent, reactionIntent, reactionIntent, chatIntent].forEach(act);
+    expect(receiver.dispatched.mock.calls.slice(4)).toEqual([[reactionIntent]]);
+    expect(receiver.dropped.mock.calls).toEqual([['CHAT'], ['CHAT'], ['REACTION'], ['CHAT']]);
+    now = 1500;
+    act(chatIntent);
+    act(reactionIntent);
+    expect(receiver.dropped).toHaveBeenCalledTimes(6);
+    now = 2000;
+    act(chatIntent);
+    act(reactionIntent);
+    expect(receiver.dispatched.mock.calls.slice(5)).toEqual([[chatIntent], [reactionIntent]]);
+    expect(receiver.session.state).toBe('connected');
   });
 });

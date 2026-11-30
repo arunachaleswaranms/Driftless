@@ -73,7 +73,7 @@ export const VALID_PEER_PAYLOADS = {
 
 export function envelope(type: string, payload: unknown, overrides: object = {}): string {
   return JSON.stringify({
-    protocolVersion: 1,
+    protocolVersion: 2,
     type,
     sequence: 0,
     sentAt: 1_760_000_000_000,

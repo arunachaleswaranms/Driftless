@@ -62,7 +62,7 @@ function setup(
   const prover = fakeProver();
   let negotiations = 0;
   const controller = new RoomController({
-    signalingUrl: { ok: true, url: 'ws://localhost:4173/v1/signaling' },
+    signalingUrl: { ok: true, url: 'ws://localhost:4173/v2/signaling' },
     iceServers: { ok: true, iceServers: [] },
     createWebSocket: (url) => {
       const socket = new FakeWebSocket(url);
@@ -325,7 +325,7 @@ async function playingWhileReconnecting(role: 'host' | 'guest', leaseMs = 3_600_
   const deliver = (body: ApplicationBody) => {
     channel.receive(
       JSON.stringify({
-        protocolVersion: 1,
+        protocolVersion: 2,
         type: body.type,
         sequence: sequence++,
         sentAt: 0,
@@ -590,7 +590,7 @@ describe('P4A-F01 deadline ownership', () => {
         oldMessage?.(
           new MessageEvent('message', {
             data: JSON.stringify({
-              protocolVersion: 1,
+              protocolVersion: 2,
               type: 'SESSION_RESUMED',
               sequence: 1,
               sentAt: 0,
@@ -836,7 +836,7 @@ describe('P4A-F01 deadline ownership', () => {
     const secondPeer = (body: ApplicationBody, sequence: number) => {
       fresh.channel.receive(
         JSON.stringify({
-          protocolVersion: 1,
+          protocolVersion: 2,
           type: body.type,
           sequence,
           sentAt: 0,
@@ -1123,7 +1123,7 @@ describe('bounded reconnect schedule', () => {
     expect(policy.harness.timers.pendingCount).toBe(0);
 
     const protocol = await connectedHost();
-    protocol.harness.socket().deliverRaw('{"protocolVersion":1}');
+    protocol.harness.socket().deliverRaw('{"protocolVersion":2}');
     expect(protocol.harness.controller.getState()).toStrictEqual({
       phase: 'idle',
       notice: 'protocol_error',
@@ -2358,5 +2358,134 @@ describe('mobile stale-socket resume (Phase 3 recovery hardening)', () => {
     expect(harness.sockets).toHaveLength(1 + RECONNECT_DELAYS_MS.length);
     expect(harness.timers.pendingCount).toBe(0);
     expect(harness.connections.every((connection) => connection.closed)).toBe(true);
+  });
+});
+
+describe('Phase 4B social pair ownership', () => {
+  it.each(['retry first', 'social first'])(
+    'preserves the P4A-F01 deadline, active peer and social when %s',
+    async (ordering) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      try {
+        const f = await playingWhileReconnecting('host');
+        const authority = f.sync.playback.getState().authority;
+        const readiness = f.sync.getState();
+        f.clocks.monotonic = RESUME_ATTEMPT_TIMEOUT_MS;
+        if (ordering === 'retry first') f.retryTimeout();
+        expect(f.controller.social.sendChat('during retry equality')).toBe('handed_off');
+        if (ordering === 'social first') f.retryTimeout();
+        expect(f.attempt.closeCalls).toEqual([4000]);
+        expect(f.controller.social.getSnapshot()).toMatchObject({
+          available: true,
+          history: [{ direction: 'local', text: 'during retry equality' }],
+        });
+        expect(f.sync.getState()).toBe(readiness);
+        expect(f.sync.playback.getState().authority).toBe(authority);
+        expect(f.video.paused).toBe(false);
+        expect(f.harness.connections).toEqual([f.pc]);
+        f.controller.shutdown();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('permits one peer policy recovery, keeps the count through ordinary failure, and leaves on the next policy fault', async () => {
+    const first = await connectedHost();
+    const { controller } = first.harness;
+    expect(controller.social.sendChat('retain across peers')).toBe('handed_off');
+    const generation = controller.social.getSnapshot().pairGeneration;
+    const stale = first.channel.onmessage;
+    const frame = (index: number) =>
+      peerMessage(
+        'CHAT',
+        {
+          sessionId: SESSION_ID,
+          negotiationId: first.negotiationId,
+          senderId: GUEST_ID,
+          recipientId: HOST_ID,
+          text: 'controlled compressed receive',
+        },
+        index + 2,
+      );
+    for (let index = 0; index < 33; index += 1) first.channel.receive(frame(index));
+    expect(first.channel.closed).toBe(true);
+    expect(controller.social.getSnapshot()).toMatchObject({
+      available: false,
+      pairGeneration: generation,
+    });
+    const retained = controller.social.getSnapshot().history;
+    expect(retained).toHaveLength(3);
+    await first.harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const second = await connectHostSession(first.harness);
+    expect(controller.social.getSnapshot().history).toBe(retained);
+    second.pc.setConnectionState('failed');
+    await first.harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const third = await connectHostSession(first.harness);
+    expect(controller.social.getSnapshot().history).toBe(retained);
+    stale?.call(first.channel.asChannel(), new MessageEvent('message', { data: frame(40) }));
+    expect(controller.social.getSnapshot().history).toBe(retained);
+    third.channel.receive('{');
+    expect(controller.getState()).toEqual({ phase: 'leaving', notice: 'policy_end' });
+    expect(controller.social.getSnapshot()).toMatchObject({
+      history: [],
+      reactions: [],
+      available: false,
+    });
+    expect(first.harness.socket().sent.at(-1)?.type).toBe('ROOM_LEAVE');
+    first.harness.socket().deliver({ type: 'ROOM_LEFT', payload: {} });
+    expect(controller.getState()).toEqual({ phase: 'idle', notice: 'policy_end' });
+    await first.harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    expect(first.harness.connections).toHaveLength(3);
+  });
+
+  it('peer VERSION fences membership immediately and sends only terminal cleanup', async () => {
+    const { harness, channel } = await connectedHost();
+    expect(harness.controller.social.sendChat('synthetic history')).toBe('handed_off');
+    channel.receive('{"protocolVersion":1,"type":"CHAT","body":"synthetic version fixture"}');
+    expect(channel.closed).toBe(true);
+    expect(harness.controller.getState()).toEqual({ phase: 'leaving', notice: 'version' });
+    expect(harness.controller.social.getSnapshot().history).toEqual([]);
+    expect(harness.socket().sent.at(-1)?.type).toBe('ROOM_LEAVE');
+    harness.socket().deliver({ type: 'ROOM_LEFT', payload: {} });
+    expect(harness.controller.getState()).toEqual({ phase: 'idle', notice: 'version' });
+    await harness.timers.advance(12_000);
+    expect(harness.connections).toHaveLength(1);
+  });
+
+  it('signaling VERSION during resume terminates the current pair and cancels retry', async () => {
+    const { harness, channel } = await connectedHost();
+    const { controller } = harness;
+    harness.socket().drop();
+    const attempt = await attemptUntilProof(harness);
+    expect(controller.social.sendChat('current channel')).toBe('handed_off');
+    attempt.deliver({
+      type: 'ERROR',
+      payload: { code: 'UNSUPPORTED_PROTOCOL', message: 'fixed fixture', recoverable: false },
+    });
+    expect(controller.getState()).toEqual({ phase: 'idle', notice: 'version' });
+    expect(channel.closed).toBe(true);
+    expect(controller.social.getSnapshot().history).toEqual([]);
+    await harness.timers.advance(160_000);
+    expect(harness.sockets).toHaveLength(2);
+  });
+
+  it('a guest departure clears history and a genuinely new pair gets its own policy allowance', async () => {
+    const { harness, channel } = await connectedHost();
+    const { controller } = harness;
+    const generation = controller.social.getSnapshot().pairGeneration;
+    expect(controller.social.sendChat('old pair')).toBe('handed_off');
+    channel.receive('{');
+    harness.socket().deliver({
+      type: 'ROOM_PARTICIPANT_LEFT',
+      payload: { participantId: GUEST_ID, reason: 'LEFT' },
+    });
+    expect(controller.social.getSnapshot()).toMatchObject({ history: [], available: false });
+    await guestJoins(harness, NEXT_GUEST_ID);
+    const fresh = await connectHostSession(harness, NEXT_GUEST_ID);
+    expect(controller.social.getSnapshot().pairGeneration).toBeGreaterThan(generation);
+    fresh.channel.receive('{');
+    expect(inRoom(controller.getState()).peer?.connection).toBe('recovering');
+    expect(harness.socket().sentOfType('ROOM_LEAVE')).toEqual([]);
   });
 });

@@ -35,6 +35,7 @@ export {
   type SessionId,
 } from './identifiers.js';
 export {
+  CLIENT_PROTOCOL_CLOSE,
   CLIENT_MESSAGE_TYPES,
   MAX_PEER_MESSAGE_BYTES,
   MAX_SIGNALING_MESSAGE_BYTES,
@@ -44,8 +45,11 @@ export {
   PEER_CONTROL_CHANNEL_LABEL,
   PEER_MESSAGE_TYPES,
   PROTOCOL_VERSION,
+  REACTION_IDS,
+  RETIRED_SIGNALING_PATH,
   ROOM_CLOSED_REASONS,
   SERVER_MESSAGE_TYPES,
+  SIGNALING_PATH,
   type ClientMessage,
   type ClientMessageType,
   type EmptyPayload,
@@ -92,7 +96,13 @@ export {
   type SessionResumeChallengeMessage,
   type SessionResumedMessage,
   type SessionResumeProveMessage,
+  type ChatMessage,
+  type ReactionId,
+  type ReactionMessage,
+  type SocialBody,
+  type SocialMessage,
 } from './messages.js';
+export { isChatText, MAX_CHAT_TEXT_BYTES } from './socialText.js';
 export {
   parseClientMessage,
   parsePeerMessage,

@@ -193,6 +193,8 @@ Backpressure and bounded concurrency are security controls as well as performanc
 
 ## Malicious Peer and State Manipulation
 
+Phase 4B assigns chat and reactions to the authenticated peer control stream. Canonical validation, current pair and negotiation checks, shared sequence, aggregate admission and independent social quotas precede content projection. Social dispatch has no playback or signaling authority. A compressed valid arrival can consume aggregate credit. The fixed recovery policy permits one non-version fault per pair before terminal local leave, and treats congestion without attributing intent. See the [Phase 4B controls](PHASE4B_IMPLEMENTATION.md#admission-and-ownership).
+
 A malicious peer may impersonate authority, race state changes, falsify timestamps, request arbitrary ranges, advertise impossible sizes, send corrupted media, force repeated seeks, or attempt storage and memory exhaustion. The protocol must tie actions to the active room/session, enforce role permissions, order authoritative revisions, validate advertised media structure, cap resource commitments, and allow safe cancellation.
 
 Clock values and `sentAt` fields are observations, not trusted security assertions. Reconnect requires authenticated state reconciliation; queued messages from an old connection cannot be applied blindly.

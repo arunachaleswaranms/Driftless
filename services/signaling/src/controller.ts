@@ -1,4 +1,5 @@
 import {
+  CLIENT_PROTOCOL_CLOSE,
   MAX_SIGNALING_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   fitsUtf8Bytes,
@@ -103,7 +104,7 @@ export const MAX_RTC_CONFIG_REQUESTS_PER_CONNECTION = 8;
 /**
  * Whether a closed connection's membership may be resumed. A client that
  * closes with 1000 (normal closure), 1001 (going away: the page closed or
- * navigated), or 1002 (it rejected a message from the service and gave up)
+ * navigated), or a protocol close (1002 or the browser-safe private code)
  * ended the connection on purpose; a page that goes away has lost its
  * in-memory resume secret anyway. Its membership ends at once. Every other
  * ending, above all a lost TCP connection (1006), is treated as a transport
@@ -113,7 +114,8 @@ export function isResumableClose(code: number): boolean {
   return (
     code !== CLOSE_CODES.NORMAL &&
     code !== CLOSE_CODES.GOING_AWAY &&
-    code !== CLOSE_CODES.PROTOCOL_ERROR
+    code !== CLOSE_CODES.PROTOCOL_ERROR &&
+    code !== CLIENT_PROTOCOL_CLOSE
   );
 }
 

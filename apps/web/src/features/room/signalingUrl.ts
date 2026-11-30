@@ -1,5 +1,5 @@
-/** The signaling service's versioned WebSocket endpoint, on the page's own origin. */
-export const SIGNALING_PATH = '/v1/signaling';
+import { SIGNALING_PATH } from '@driftless/protocol';
+export { SIGNALING_PATH };
 
 /** Host names for which plain `ws://` is allowed: loopback development only. */
 const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);

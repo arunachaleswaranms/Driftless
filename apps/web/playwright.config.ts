@@ -6,7 +6,7 @@ const isCI = Boolean(process.env.CI);
 
 // The browser tests start their own signaling service on loopback, on a
 // controlled port that the development default (8787) does not use, and the
-// preview server forwards the application's same-origin /v1/signaling path to
+// preview server forwards the application's same-origin /v2/signaling path to
 // it. Nothing contacts a public signaling, STUN, or TURN service.
 
 // Playwright's own Chromium always runs. DRIFTLESS_E2E_CHROME=1 also runs

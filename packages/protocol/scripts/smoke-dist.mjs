@@ -87,13 +87,19 @@ const EXPECTED_EXPORTS = [
   'MAX_RTC_ICE_SERVERS',
   'MAX_RTC_ICE_SERVER_URLS',
   'utf8ByteLength',
+  'CLIENT_PROTOCOL_CLOSE',
+  'MAX_CHAT_TEXT_BYTES',
+  'isChatText',
+  'REACTION_IDS',
+  'RETIRED_SIGNALING_PATH',
+  'SIGNALING_PATH',
 ];
 
 assert.deepEqual(Object.keys(protocol).sort(), [...EXPECTED_EXPORTS].sort());
-assert.equal(protocol.PROTOCOL_VERSION, 1);
+assert.equal(protocol.PROTOCOL_VERSION, 2);
 
 const join = JSON.stringify({
-  protocolVersion: 1,
+  protocolVersion: 2,
   type: 'ROOM_JOIN',
   sequence: 1,
   sentAt: 0,
@@ -109,7 +115,7 @@ assert.deepEqual(protocol.parseClientMessage('{'), {
   reason: 'invalid_json',
 });
 assert.deepEqual(
-  protocol.parseClientMessage(join.replace('"protocolVersion":1', '"protocolVersion":2')),
+  protocol.parseClientMessage(join.replace('"protocolVersion":2', '"protocolVersion":1')),
   { ok: false, code: 'UNSUPPORTED_PROTOCOL', reason: 'unsupported_version' },
 );
 
@@ -120,7 +126,7 @@ assert.equal(protocol.parseServerMessage(multiByte).reason, 'too_large');
 assert.equal(protocol.utf8ByteLength('€😀'), 7);
 
 const offer = JSON.stringify({
-  protocolVersion: 1,
+  protocolVersion: 2,
   type: 'RTC_OFFER',
   sequence: 2,
   sentAt: 0,
@@ -139,7 +145,7 @@ console.log('@driftless/protocol dist smoke test passed');
 
 for (const type of ['PLAY', 'PAUSE', 'SEEK']) {
   const text = JSON.stringify({
-    protocolVersion: 1,
+    protocolVersion: 2,
     type,
     sequence: 1,
     sentAt: 0,

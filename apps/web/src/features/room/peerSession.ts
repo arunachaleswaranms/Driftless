@@ -15,11 +15,14 @@ import {
   type ParticipantRole,
   type PeerMessage,
   type SessionId,
+  type SocialBody,
+  type SocialMessage,
 } from '@driftless/protocol';
 import { RoomDeadline, type TimeSample } from './roomDeadline.ts';
 import type { StatsReportLike } from './connectionStats.ts';
 import { browserTimers, type Cancel, type Timers } from './reconnectSchedule.ts';
 import { offersTurn } from './rtcConfig.ts';
+import { SocialAdmission, type SocialSendOutcome } from './socialAdmission.ts';
 
 /** The part of `RTCPeerConnection` a peer session uses. */
 export type PeerConnectionLike = Pick<
@@ -50,6 +53,7 @@ export type DataChannelLike = Pick<
   | 'protocol'
   | 'negotiated'
   | 'readyState'
+  | 'bufferedAmount'
   | 'binaryType'
   | 'onopen'
   | 'onmessage'
@@ -96,6 +100,7 @@ export type PeerFailure =
   | 'unexpected_channel'
   /** The peer sent an invalid, unexpected, or mismatched peer message. */
   | 'peer_protocol'
+  | 'unsupported_protocol'
   /** Valid application traffic exceeded this session's receiver-local rate bound. */
   | 'application_rate_limit'
   /** The peer sent more candidates than the bounds allow. */
@@ -149,6 +154,8 @@ export interface PeerSessionOptions {
   readonly mayAct?: () => boolean;
   readonly time?: () => TimeSample;
   readonly onApplicationMessage?: (body: ApplicationBody) => void;
+  readonly onSocialMessage?: (body: SocialBody) => void;
+  readonly onSocialQuotaDrop?: (type: SocialBody['type']) => void;
   readonly role: ParticipantRole;
   /** The room session both participants belong to; bound into the handshake. */
   readonly sessionId: SessionId;
@@ -169,7 +176,7 @@ export interface PeerSessionOptions {
   readonly createPeerConnection: CreatePeerConnection;
   /** Hands one negotiation message to signaling; false if it could not be sent. */
   readonly signal: (body: NegotiationBody) => boolean;
-  /** Local millisecond clock for diagnostic `sentAt` and inbound application admission. */
+  /** Local millisecond clock for diagnostic `sentAt`. `time` owns admission. */
   readonly clock: () => number;
   /**
    * Called on every state change except `closed`, which only the owner
@@ -245,12 +252,17 @@ export class PeerSession {
   #applicationCallback: ((body: ApplicationBody) => void) | undefined;
   #applicationTokens = PEER_APPLICATION_RATE_BURST;
   #applicationLastRefill: number;
+  readonly #incomingSocial: SocialAdmission;
+  readonly #outgoingSocial: SocialAdmission;
 
   constructor(options: PeerSessionOptions) {
     this.#options = options;
     this.#timers = options.timers ?? browserTimers;
     this.#applicationCallback = options.onApplicationMessage;
-    this.#applicationLastRefill = options.clock();
+    const now = this.#time().monotonic;
+    this.#applicationLastRefill = now;
+    this.#incomingSocial = new SocialAdmission(now);
+    this.#outgoingSocial = new SocialAdmission(now);
   }
 
   /** Only this boundary writes application JSON to the channel. */
@@ -291,8 +303,52 @@ export class PeerSession {
     }
   }
 
+  /** Validates and attempts one immediate social handoff on the control stream. */
+  sendSocialMessage(body: SocialBody): SocialSendOutcome {
+    if (!this.#mayAct() || this.#state !== 'connected' || this.#disconnectDeadline !== undefined) {
+      return 'unavailable';
+    }
+    const channel = this.#channel;
+    if (channel?.readyState !== 'open') return 'unavailable';
+    const context = {
+      sessionId: this.#options.sessionId,
+      negotiationId: this.#options.negotiationId,
+      senderId: this.#options.localParticipantId,
+      recipientId: this.#options.remoteParticipantId,
+    };
+    const envelope = {
+      protocolVersion: PROTOCOL_VERSION,
+      sequence: this.#nextPeerSequence,
+      sentAt: this.#options.clock(),
+    } as const;
+    const message: SocialMessage =
+      body.type === 'CHAT'
+        ? { ...envelope, type: 'CHAT', payload: { ...context, text: body.payload.text } }
+        : {
+            ...envelope,
+            type: 'REACTION',
+            payload: { ...context, reaction: body.payload.reaction },
+          };
+    const text = serializeMessage(message);
+    if (!parsePeerMessage(text).ok) return 'invalid';
+    if (channel.bufferedAmount !== 0) return 'busy';
+    if (!this.#outgoingSocial.admit(body.type, this.#time().monotonic)) return 'limited';
+    this.#nextPeerSequence += 1;
+    try {
+      channel.send(text);
+      return 'handed_off';
+    } catch {
+      this.#fail('channel_closed');
+      return 'native_failure';
+    }
+  }
+
   get state(): PeerSessionState {
     return this.#state;
+  }
+
+  get interrupted(): boolean {
+    return this.#disconnectDeadline !== undefined;
   }
 
   get negotiationId(): NegotiationId {
@@ -732,7 +788,9 @@ export class PeerSession {
   #peerMessage(data: unknown): void {
     const parsed = typeof data === 'string' ? parsePeerMessage(data) : undefined;
     if (parsed?.ok !== true) {
-      this.#fail('peer_protocol');
+      this.#fail(
+        parsed?.code === 'UNSUPPORTED_PROTOCOL' ? 'unsupported_protocol' : 'peer_protocol',
+      );
       return;
     }
     const { message } = parsed;
@@ -747,8 +805,6 @@ export class PeerSession {
       this.#fail('peer_protocol');
       return;
     }
-    this.#lastPeerSequence = message.sequence;
-
     if (message.type !== 'PEER_HELLO' && message.type !== 'PEER_READY') {
       if (this.#state !== 'connected') {
         this.#fail('peer_protocol');
@@ -767,8 +823,26 @@ export class PeerSession {
         this.#fail('peer_protocol');
         return;
       }
-      if (!this.#admitApplicationMessage()) {
+      this.#lastPeerSequence = message.sequence;
+      const now = this.#time().monotonic;
+      if (!this.#admitApplicationMessage(now)) {
         this.#fail('application_rate_limit');
+        return;
+      }
+      if (message.type === 'CHAT' || message.type === 'REACTION') {
+        if (!this.#incomingSocial.admit(message.type, now)) {
+          this.#options.onSocialQuotaDrop?.(message.type);
+        } else if (message.type === 'CHAT') {
+          this.#options.onSocialMessage?.({
+            type: 'CHAT',
+            payload: { text: message.payload.text },
+          });
+        } else if (this.#disconnectDeadline === undefined) {
+          this.#options.onSocialMessage?.({
+            type: 'REACTION',
+            payload: { reaction: message.payload.reaction },
+          });
+        }
         return;
       }
       // The context is checked above; upward consumers receive only domain fields.
@@ -879,6 +953,7 @@ export class PeerSession {
         this.#fail('peer_protocol');
         return;
       }
+      this.#lastPeerSequence = message.sequence;
       this.#helloReceived = true;
       this.#sendHello();
       this.#sendPeer('PEER_READY');
@@ -887,16 +962,17 @@ export class PeerSession {
         this.#fail('peer_protocol');
         return;
       }
+      this.#lastPeerSequence = message.sequence;
       this.#readyReceived = true;
     }
     if (this.#live && this.#helloReceived && this.#readyReceived) this.#setState('connected');
   }
 
   /** Constant-space lazy refill, using only receiver time; handshake traffic is excluded. */
-  #admitApplicationMessage(): boolean {
+  #admitApplicationMessage(observed: number): boolean {
     // Keep a high-water timestamp: a backwards clock grants no refill, including
     // when it catches up. Identical timestamps likewise grant nothing.
-    const now = Math.max(this.#applicationLastRefill, this.#options.clock());
+    const now = Math.max(this.#applicationLastRefill, observed);
     const elapsed = now - this.#applicationLastRefill;
     this.#applicationTokens = Math.min(
       PEER_APPLICATION_RATE_BURST,

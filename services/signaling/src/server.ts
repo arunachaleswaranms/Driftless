@@ -2,7 +2,11 @@ import { lstatSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { MAX_SIGNALING_MESSAGE_BYTES } from '@driftless/protocol';
+import {
+  MAX_SIGNALING_MESSAGE_BYTES,
+  RETIRED_SIGNALING_PATH,
+  SIGNALING_PATH,
+} from '@driftless/protocol';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { AdmissionLimiter } from './admission.js';
 import { createServiceClock } from './clock.js';
@@ -25,8 +29,7 @@ import { RoomStore } from './roomStore.js';
 import type { RtcConfigIssuer } from './rtcConfig.js';
 import { timerScheduler, type ScheduledTask, type Scheduler } from './scheduler.js';
 
-/** Versioned WebSocket endpoint. Room credentials never appear in the URL. */
-export const SIGNALING_PATH = '/v1/signaling';
+export { SIGNALING_PATH };
 export const HEALTH_PATH = '/healthz';
 
 /** Interval of the single expiry sweep shared by all rooms. */
@@ -97,10 +100,12 @@ export interface SignalingServer {
   readonly transportCounts: SignalingController['transportCounts'];
 }
 
-type UpgradeRejection = 'path' | 'query' | 'origin' | 'source' | 'capacity' | 'stopping';
+type UpgradeRejection =
+  'path' | 'version' | 'query' | 'origin' | 'source' | 'capacity' | 'stopping';
 
 const UPGRADE_STATUS: Readonly<Record<UpgradeRejection, [number, string]>> = {
   path: [404, 'Not Found'],
+  version: [426, 'Upgrade Required'],
   query: [400, 'Bad Request'],
   origin: [403, 'Forbidden'],
   source: [403, 'Forbidden'],
@@ -271,10 +276,11 @@ export function createSignalingServer(options: SignalingServerOptions): Signalin
     const url = request.url ?? '';
     const queryStart = url.indexOf('?');
     const path = queryStart === -1 ? url : url.slice(0, queryStart);
-    if (path !== SIGNALING_PATH) return 'path';
+    if (path !== SIGNALING_PATH && path !== RETIRED_SIGNALING_PATH) return 'path';
     // Refusing any query keeps credentials out of URLs, and so out of proxy
     // and access logs.
     if (queryStart !== -1) return 'query';
+    if (path === RETIRED_SIGNALING_PATH) return 'version';
     // Origin is a browser-enforced policy layer, not authentication: a
     // non-browser client can send any value. A missing Origin is refused.
     const origin = request.headers.origin;

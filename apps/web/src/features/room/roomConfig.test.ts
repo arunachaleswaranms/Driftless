@@ -14,11 +14,11 @@ describe('signalingUrlFor', () => {
   it('uses wss on the page origin for https pages', () => {
     expect(signalingUrlFor(location('https://driftless.example/app?x=1#y'))).toStrictEqual({
       ok: true,
-      url: 'wss://driftless.example/v1/signaling',
+      url: 'wss://driftless.example/v2/signaling',
     });
     expect(signalingUrlFor(location('https://driftless.example:8443/'))).toStrictEqual({
       ok: true,
-      url: 'wss://driftless.example:8443/v1/signaling',
+      url: 'wss://driftless.example:8443/v2/signaling',
     });
   });
 
@@ -53,7 +53,7 @@ describe('signalingUrlFor', () => {
     const url = new URL(result.url);
     expect(url.search).toBe('');
     expect(url.hash).toBe('');
-    expect(url.pathname).toBe('/v1/signaling');
+    expect(url.pathname).toBe('/v2/signaling');
   });
 });
 
@@ -164,7 +164,7 @@ describe('acceptRtcConfig', () => {
   const stun = { urls: ['stun:stun.example.org'], username: null, credential: null };
   const message = (expiresAt: number, sentAt: number, iceServers = [stun, turn]) =>
     ({
-      protocolVersion: 1,
+      protocolVersion: 2,
       type: 'RTC_CONFIG',
       sequence: 3,
       sentAt,

@@ -8,7 +8,7 @@ It has no runtime dependencies and uses no Node-only or browser-only API, so the
 
 Phases 2A–3C freeze only what they implement:
 
-- the common envelope, `protocolVersion: 1`;
+- the common envelope, `protocolVersion: 2`;
 - client → server: `ROOM_CREATE`, `ROOM_JOIN`, `ROOM_LEAVE`, `SESSION_RESUME_BEGIN`, `SESSION_RESUME_PROVE`, `RTC_CONFIG_REQUEST`, `RTC_ESTABLISHED`;
 - server → client: `ROOM_CREATED`, `ROOM_JOINED`, `ROOM_LEFT`, `ROOM_PARTICIPANT_JOINED`, `ROOM_PARTICIPANT_LEFT`, `ROOM_CLOSED`, `ROOM_PARTICIPANT_CONNECTION`, `SESSION_RESUME_CHALLENGE`, `SESSION_RESUMED`, `RTC_CONFIG`, `RTC_ESTABLISHED_ACK`, `ERROR`;
 - the ICE server entry `{ urls, username, credential }` of `RTC_CONFIG` (`src/rtcConfig.ts`): `stun:`/`stuns:`/`turn:`/`turns:` URLs only, credentials exactly on TURN entries, and the bounds `MAX_RTC_ICE_SERVERS` (4), `MAX_RTC_ICE_SERVER_URLS` (4), `MAX_ICE_SERVER_URL_BYTES` (300), `MAX_ICE_SERVER_USERNAME_BYTES` (128), `MAX_ICE_SERVER_CREDENTIAL_BYTES` (128), and `MAX_RTC_CONFIG_TTL_MS` (one day). The package carries derived TURN credentials; it knows nothing of how they are derived, and no secret is part of it;
@@ -93,3 +93,5 @@ Run from this directory, or from the repository root with `-w @driftless/protoco
 ## Phase 3C peer synchronization
 
 `SyncPayload` discriminates exact HEARTBEAT and OBSERVATION shapes under one SYNC type. `SyncBody` is context-free; `SyncMessage` adds the peer envelope/context. MAX_SYNC_CLOCK_MS = 1e12 is an arithmetic/resource bound for monotonic timestamps; estimates are paired nullable values. Parser tests cover exact shapes and largest legal envelopes (648/545 B). Direction is enforced by PeerSession, activation/revision by sync-engine/web adapters. Full contracts and timing sign are in [PROTOCOL.md](../../docs/PROTOCOL.md#implemented-through-phase-3c-heartbeat-clock-estimation-and-guest-correction).
+
+Phase 4B adds canonical peer-only CHAT and REACTION. Both share the existing peer envelope and sequence. Signaling dispatch has no social body types. See the [current protocol](../../docs/PROTOCOL.md#social).

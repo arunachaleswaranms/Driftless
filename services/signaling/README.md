@@ -39,7 +39,7 @@ Configuration comes from environment variables only; no `.env` file is read, and
 
 The development origin default is the web client's Vite servers on loopback: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173`. Production has no default and never accepts `*`.
 
-The web client connects to `/v1/signaling` on its own origin. Its development and preview servers forward that path to this service (default `http://127.0.0.1:8787`), passing the browser's `Origin` through unchanged, so this origin policy still applies. A production edge forwards the same path over the isolated Unix socket.
+The web client connects to `/v2/signaling` on its own origin. Its development and preview servers forward that path to this service (default `http://127.0.0.1:8787`), passing the browser's `Origin` through unchanged, so this origin policy still applies. A production edge forwards the same path over the isolated Unix socket.
 
 The one-hour room lifetime, the 30-second reconnect grace period, the 5-second ping interval (15 seconds before Phase 3 recovery hardening), and the one-hour credential lifetime are provisional engineering defaults, not product decisions. The five-second ping interval was used for the [accepted USB cellular recovery run](../../docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29). A secret setting without `SIGNALING_TURN_URLS`, both secret settings at once, TURN URLs without a secret, an unreadable secret file, and a weak or malformed secret all stop the service with a message that never contains the secret.
 
@@ -52,8 +52,9 @@ The one-hour room lifetime, the 30-second reconnect grace period, the 5-second p
 ## Endpoints
 
 - `GET /healthz` (and `HEAD`) → `200 {"status":"ok"}` with `Cache-Control: no-store`. It reveals no counts, identifiers, versions, addresses, or environment.
-- `/v1/signaling` → the WebSocket endpoint. The upgrade is refused with:
-  - `404` for any other path;
+- `/v2/signaling` → the WebSocket endpoint. The upgrade is refused with:
+  - `404` for an unknown path;
+  - `426` for a WebSocket upgrade on the retired `/v1/signaling` route;
   - `400` if the URL has any query string, so credentials cannot be placed in it;
   - `403` if the `Origin` header is missing or not exactly one of the allowed origins;
   - `503` when the connection bound (256) is reached, or once shutdown has begun.

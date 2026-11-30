@@ -43,8 +43,8 @@ const clientJoin = (payload: unknown, overrides: object = {}): string =>
   envelope('ROOM_JOIN', payload, overrides);
 
 describe('protocol constants', () => {
-  it('fixes protocolVersion 1 and a bounded message size', () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+  it('fixes protocolVersion 2 and a bounded message size', () => {
+    expect(PROTOCOL_VERSION).toBe(2);
     expect(MAX_SIGNALING_MESSAGE_BYTES).toBe(32_768);
   });
 
@@ -92,7 +92,7 @@ describe('valid messages', () => {
     const result = parseClientMessage(envelope(type, payload, { sequence: 7, sentAt: 42 }));
     expect(result).toStrictEqual({
       ok: true,
-      message: { protocolVersion: 1, type, sequence: 7, sentAt: 42, payload },
+      message: { protocolVersion: 2, type, sequence: 7, sentAt: 42, payload },
     });
   });
 
@@ -127,7 +127,7 @@ describe('valid messages', () => {
       sentAt: 1,
       sequence: 2,
       type: 'ROOM_LEAVE',
-      protocolVersion: 1,
+      protocolVersion: 2,
     });
     expect(parseClientMessage(text).ok).toBe(true);
   });
@@ -135,7 +135,7 @@ describe('valid messages', () => {
 
 describe('protocol version', () => {
   it('rejects version 0 and future versions as unsupported', () => {
-    for (const version of [0, 2, 3, 1000, Number.MAX_SAFE_INTEGER]) {
+    for (const version of [0, 1, 3, 1000, Number.MAX_SAFE_INTEGER]) {
       const text = envelope('ROOM_CREATE', {}, { protocolVersion: version });
       expectRejected(parseClientMessage(text), 'unsupported_version', 'UNSUPPORTED_PROTOCOL');
       expectRejected(parseServerMessage(text), 'unsupported_version', 'UNSUPPORTED_PROTOCOL');
@@ -143,7 +143,7 @@ describe('protocol version', () => {
   });
 
   it('reports an unsupported version even when the rest of the envelope differs', () => {
-    const text = JSON.stringify({ protocolVersion: 2, kind: 'something-new' });
+    const text = JSON.stringify({ protocolVersion: 1, kind: 'something-new' });
     expectRejected(parseClientMessage(text), 'unsupported_version', 'UNSUPPORTED_PROTOCOL');
   });
 
@@ -162,7 +162,7 @@ describe('protocol version', () => {
 
 describe('envelope shape', () => {
   it('rejects non-object JSON roots', () => {
-    for (const text of ['null', '[]', '[{"protocolVersion":1}]', '1', '"text"', 'true', '0']) {
+    for (const text of ['null', '[]', '[{"protocolVersion":2}]', '1', '"text"', 'true', '0']) {
       expectRejected(parseClientMessage(text), 'not_object');
       expectRejected(parseServerMessage(text), 'not_object');
     }
@@ -207,7 +207,7 @@ describe('sequence and sentAt', () => {
 
   it('rejects invalid sequence values', () => {
     for (const raw of invalidNumbers) {
-      const text = `{"protocolVersion":1,"type":"ROOM_CREATE","sequence":${raw},"sentAt":0,"payload":{}}`;
+      const text = `{"protocolVersion":2,"type":"ROOM_CREATE","sequence":${raw},"sentAt":0,"payload":{}}`;
       expectRejected(parseClientMessage(text), 'invalid_sequence');
     }
     for (const sequence of invalidValues) {
@@ -220,7 +220,7 @@ describe('sequence and sentAt', () => {
 
   it('rejects invalid sentAt values', () => {
     for (const raw of invalidNumbers) {
-      const text = `{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":${raw},"payload":{}}`;
+      const text = `{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":${raw},"payload":{}}`;
       expectRejected(parseClientMessage(text), 'invalid_sent_at');
     }
     for (const sentAt of invalidValues) {
@@ -403,9 +403,9 @@ describe('untrusted JSON', () => {
       '',
       ' ',
       '{',
-      '{"protocolVersion":1,',
+      '{"protocolVersion":2,',
       "{'protocolVersion':1}",
-      '{"protocolVersion":1}}',
+      '{"protocolVersion":2}}',
       'undefined',
       'NaN',
       '\u0000',
@@ -426,16 +426,16 @@ describe('untrusted JSON', () => {
     const depth = 1500;
     const text = `${'['.repeat(depth)}${']'.repeat(depth)}`;
     expectRejected(parseClientMessage(text), 'not_object');
-    const nested = `{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":${'{"a":'.repeat(600)}1${'}'.repeat(600)}}`;
+    const nested = `{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":${'{"a":'.repeat(600)}1${'}'.repeat(600)}}`;
     expectRejected(parseClientMessage(nested), 'invalid_payload');
   });
 
   it('rejects prototype-pollution keys and never pollutes Object.prototype', () => {
     const texts = [
-      '{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{},"__proto__":{"polluted":true}}',
-      '{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{"__proto__":{"polluted":true}}}',
-      '{"protocolVersion":1,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{"constructor":{"prototype":{"polluted":true}}}}',
-      `{"protocolVersion":1,"type":"ROOM_JOIN","sequence":0,"sentAt":0,"payload":{"roomId":"${ROOM_ID}","inviteSecret":"${INVITE_SECRET}","__proto__":{"polluted":true}}}`,
+      '{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{},"__proto__":{"polluted":true}}',
+      '{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{"__proto__":{"polluted":true}}}',
+      '{"protocolVersion":2,"type":"ROOM_CREATE","sequence":0,"sentAt":0,"payload":{"constructor":{"prototype":{"polluted":true}}}}',
+      `{"protocolVersion":2,"type":"ROOM_JOIN","sequence":0,"sentAt":0,"payload":{"roomId":"${ROOM_ID}","inviteSecret":"${INVITE_SECRET}","__proto__":{"polluted":true}}}`,
     ];
     const expected = ['unknown_field', 'invalid_payload', 'invalid_payload', 'invalid_payload'];
     texts.forEach((text, index) => {
@@ -470,7 +470,7 @@ describe('serializeMessage', () => {
 
   it('writes only the envelope fields', () => {
     const message = {
-      protocolVersion: 1,
+      protocolVersion: 2,
       type: 'ROOM_LEAVE',
       sequence: 3,
       sentAt: 4,
@@ -478,7 +478,7 @@ describe('serializeMessage', () => {
       internal: 'must not be written',
     } as ClientMessage;
     expect(serializeMessage(message)).toBe(
-      '{"protocolVersion":1,"type":"ROOM_LEAVE","sequence":3,"sentAt":4,"payload":{}}',
+      '{"protocolVersion":2,"type":"ROOM_LEAVE","sequence":3,"sentAt":4,"payload":{}}',
     );
   });
 });

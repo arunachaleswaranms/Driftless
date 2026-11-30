@@ -221,6 +221,7 @@ export async function openPeer(
   browser: Browser,
   baseURL: string | undefined,
   problems: string[],
+  preparePage?: (page: Page) => Promise<void>,
 ): Promise<Peer> {
   // Each peer is an independent context: no shared storage or session.
   const context = await browser.newContext(baseURL === undefined ? {} : { baseURL });
@@ -247,6 +248,7 @@ export async function openPeer(
     requests.push({ method: request.method(), url: request.url() });
   });
   await page.addInitScript(installRtcProbe);
+  await preparePage?.(page);
   await page.goto('/');
   return { context, page, sockets, frames, requests, navigations };
 }
@@ -429,7 +431,7 @@ export async function breakDataChannel(peer: Peer): Promise<void> {
 
 /** A browser console error that Chromium logs for a refused WebSocket while offline. */
 export const OFFLINE_SOCKET_ERROR =
-  /^console error: WebSocket connection to 'ws:\/\/localhost:4173\/v1\/signaling' failed: Error in connection establishment: net::ERR_INTERNET_DISCONNECTED$/;
+  /^console error: WebSocket connection to 'ws:\/\/localhost:4173\/v2\/signaling' failed: Error in connection establishment: net::ERR_INTERNET_DISCONNECTED$/;
 
 /** Ends with the connected status, with or without a restore notice. */
 export const CONNECTED_STATUS = /^(Connection restored\. )?Peer data channel is connected\.$/;

@@ -95,7 +95,7 @@ describe.each(bothDirections)('negotiation messages (%s direction)', (_name, par
     const result = parse(envelope(type, payload, { sequence: 3, sentAt: 9 }));
     expect(result).toStrictEqual({
       ok: true,
-      message: { protocolVersion: 1, type, sequence: 3, sentAt: 9, payload },
+      message: { protocolVersion: 2, type, sequence: 3, sentAt: 9, payload },
     });
   });
 
@@ -286,7 +286,7 @@ describe('isSessionDescription', () => {
 });
 
 describe('peer messages', () => {
-  it('define the handshake and Local Sync setup', () => {
+  it('defines the handshake, Local Sync and social message families', () => {
     expect([...PEER_MESSAGE_TYPES]).toStrictEqual([
       'PEER_HELLO',
       'PEER_READY',
@@ -299,6 +299,8 @@ describe('peer messages', () => {
       'PAUSE',
       'SEEK',
       'SYNC',
+      'CHAT',
+      'REACTION',
     ]);
   });
 
@@ -306,7 +308,7 @@ describe('peer messages', () => {
     const result = parsePeerMessage(envelope(type, payload, { sequence: 0, sentAt: 5 }));
     expect(result).toStrictEqual({
       ok: true,
-      message: { protocolVersion: 1, type, sequence: 0, sentAt: 5, payload },
+      message: { protocolVersion: 2, type, sequence: 0, sentAt: 5, payload },
     });
     if (result.ok) expect(parsePeerMessage(serializeMessage(result.message))).toStrictEqual(result);
   });
@@ -341,7 +343,7 @@ describe('peer messages', () => {
         reason: 'unknown_type',
       });
     }
-    for (const type of ['ROOM_JOIN', 'CHAT', 'SYNC_ACK', 'TRANSFER_CHUNK']) {
+    for (const type of ['ROOM_JOIN', 'SYNC_ACK', 'TRANSFER_CHUNK']) {
       expect(parsePeerMessage(envelope(type, {}))).toMatchObject({
         ok: false,
         reason: 'unknown_type',
@@ -351,7 +353,7 @@ describe('peer messages', () => {
 
   it('applies the common envelope rules', () => {
     const hello = VALID_PEER_PAYLOADS.PEER_HELLO;
-    expect(parsePeerMessage(envelope('PEER_HELLO', hello, { protocolVersion: 2 }))).toStrictEqual({
+    expect(parsePeerMessage(envelope('PEER_HELLO', hello, { protocolVersion: 1 }))).toStrictEqual({
       ok: false,
       code: 'UNSUPPORTED_PROTOCOL',
       reason: 'unsupported_version',

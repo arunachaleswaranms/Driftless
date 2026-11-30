@@ -16,7 +16,11 @@ import type { RtcIceServer } from './rtcConfig.js';
 import type { IceCandidate } from './webrtc.js';
 
 /** The only protocol version this package understands. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+export const SIGNALING_PATH = '/v2/signaling';
+export const RETIRED_SIGNALING_PATH = '/v1/signaling';
+/** Terminal client protocol close. Browser scripts may set private codes. */
+export const CLIENT_PROTOCOL_CLOSE = 4002;
 
 /**
  * Upper bound, in UTF-8 bytes, on one signaling WebSocket message in either
@@ -422,7 +426,7 @@ export type NegotiationMessageType = NegotiationMessage['type'];
 
 // Peer → peer over the RTCDataChannel
 //
-// Only a connection handshake is defined on the control channel. The host
+// The connection handshake precedes all application traffic. The host
 // sends PEER_HELLO when its channel opens; the guest answers with its own
 // PEER_HELLO and a PEER_READY, and the host answers the guest's PEER_HELLO
 // with PEER_READY. Each side thus receives both messages, observing delivery
@@ -558,7 +562,19 @@ export type ApplicationBody = ApplicationMessage extends infer Message
         }
       : never
   : never;
-export type PeerMessage = PeerHelloMessage | PeerReadyMessage | ApplicationMessage;
+export const REACTION_IDS = ['thumbs_up', 'heart', 'laugh', 'surprise'] as const;
+export type ReactionId = (typeof REACTION_IDS)[number];
+export type SocialBody =
+  | { readonly type: 'CHAT'; readonly payload: { readonly text: string } }
+  | { readonly type: 'REACTION'; readonly payload: { readonly reaction: ReactionId } };
+
+export type ChatMessage = Envelope<'CHAT', PeerHandshakePayload & { readonly text: string }>;
+export type ReactionMessage = Envelope<
+  'REACTION',
+  PeerHandshakePayload & { readonly reaction: ReactionId }
+>;
+export type SocialMessage = ChatMessage | ReactionMessage;
+export type PeerMessage = PeerHelloMessage | PeerReadyMessage | ApplicationMessage | SocialMessage;
 export type PeerMessageType = PeerMessage['type'];
 
 export const PEER_MESSAGE_TYPES = [
@@ -573,4 +589,6 @@ export const PEER_MESSAGE_TYPES = [
   'PAUSE',
   'SEEK',
   'SYNC',
+  'CHAT',
+  'REACTION',
 ] as const satisfies readonly PeerMessage['type'][];

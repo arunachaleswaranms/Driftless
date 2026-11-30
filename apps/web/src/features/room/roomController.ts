@@ -62,6 +62,7 @@ import {
   type CreateWebSocket,
   type SignalingCloseReason,
 } from './signalingClient.ts';
+import { SocialController, type SocialIntents } from './socialController.ts';
 import type { SignalingUrlResult } from './signalingUrl.ts';
 
 /** Whether a participant's signaling connection is up or being resumed. */
@@ -104,6 +105,8 @@ export type RoomNotice =
   | 'connect_failed'
   | 'opening_cancelled'
   | 'protocol_error'
+  | 'version'
+  | 'policy_end'
   | 'room_unavailable'
   | 'room_full'
   | 'rate_limited'
@@ -145,7 +148,7 @@ export type RoomState =
       readonly peer: PeerView;
       readonly notice: 'restored' | null;
     }
-  | { readonly phase: 'leaving' };
+  | { readonly phase: 'leaving'; readonly notice?: 'version' | 'policy_end' };
 
 type InRoomState = Extract<RoomState, { phase: 'in-room' }>;
 
@@ -282,6 +285,8 @@ export class RoomController {
   );
   readonly #options: RoomControllerOptions;
   readonly #timers: Timers;
+  readonly #social: SocialController;
+  readonly social: SocialIntents;
   readonly #listeners = new Set<() => void>();
   /** Separate, so room-state subscribers are notified only of room-state changes. */
   readonly #diagnosticsListeners = new Set<() => void>();
@@ -294,6 +299,7 @@ export class RoomController {
       }
     | undefined;
   #leaveDeadline: RoomDeadline | undefined;
+  #leaveNotice: 'left' | 'version' | 'policy_end' = 'left';
   #cancelOpeningOrLeave: Cancel | undefined;
   #lease: RoomDeadline | undefined;
   #cancelLease: Cancel | undefined;
@@ -306,6 +312,7 @@ export class RoomController {
   #reconnect: Reconnect | undefined;
   #membership: Membership | undefined;
   #peer: PeerSession | undefined;
+  #pairPolicyFailed = false;
   /** The latest negotiation the service holds for this guest membership, as known here. */
   #activeNegotiationId: NegotiationId | null = null;
   /**
@@ -358,6 +365,18 @@ export class RoomController {
   constructor(options: RoomControllerOptions) {
     this.#options = options;
     this.#timers = options.timers ?? browserTimers;
+    this.#social = new SocialController(() => this.#time().monotonic, this.#timers);
+    this.social = {
+      sendChat: (text) =>
+        this.#checkRoomDeadlines() ? this.#social.sendChat(text) : 'unavailable',
+      sendReaction: (reaction) =>
+        this.#checkRoomDeadlines() ? this.#social.sendReaction(reaction) : 'unavailable',
+      subscribe: this.#social.subscribe,
+      getSnapshot: () => {
+        this.#checkRoomDeadlines();
+        return this.#social.getSnapshot();
+      },
+    };
     const policy = options.iceTransportPolicy;
     this.#icePolicy = policy?.ok === true ? policy.policy : 'all';
     this.#rtcConfigSource = options.rtcConfigSource ?? 'none';
@@ -384,7 +403,7 @@ export class RoomController {
 
   #checkRoomDeadlines(now = this.#time()): boolean {
     if (this.#lease !== undefined && this.#lease.remaining(now) <= 0) {
-      this.#endRoom(this.#state.phase === 'leaving' ? 'left' : 'room_expired');
+      this.#endRoom(this.#state.phase === 'leaving' ? this.#leaveNotice : 'room_expired');
       return false;
     }
     if (this.#opening !== undefined && this.#opening.deadline.remaining(now) <= 0) {
@@ -392,7 +411,7 @@ export class RoomController {
       return false;
     }
     if (this.#leaveDeadline !== undefined && this.#leaveDeadline.remaining(now) <= 0) {
-      this.#endRoom('left');
+      this.#endRoom(this.#leaveNotice);
       return false;
     }
     return true;
@@ -487,6 +506,7 @@ export class RoomController {
     this.#clearSetup();
     const state = this.#state;
     if (state.phase !== 'in-room' || state.peer === null) return;
+    this.#social.clearContent();
     this.#setRecovery({ ...this.#recovery, exhausted: true });
     this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'failed' } });
   }
@@ -657,15 +677,20 @@ export class RoomController {
       return;
     }
     if (phase !== 'in-room') return;
+    this.#leaveMembership('left');
+  }
+
+  #leaveMembership(notice: 'left' | 'version' | 'policy_end'): void {
+    this.#leaveNotice = notice;
     if (!this.#signalingReady) {
       this.#beginTerminalLeave();
       return;
     }
     this.#leaveDeadline = new RoomDeadline(this.#time(), OPEN_LEAVE_MS);
     this.#closePeer();
-    this.#setState({ phase: 'leaving' });
+    this.#setLeaving();
     const sent = this.#signaling?.send({ type: 'ROOM_LEAVE', payload: {} }) === true;
-    if (!sent) this.#endRoom('left');
+    if (!sent) this.#endRoom(this.#leaveNotice);
     else this.#armLeave();
   }
 
@@ -682,7 +707,7 @@ export class RoomController {
   #beginTerminalLeave(): void {
     const reconnect = this.#reconnect;
     if (reconnect === undefined || this.#membership === undefined) {
-      this.#endRoom('left');
+      this.#endRoom(this.#leaveNotice);
       return;
     }
     this.#closePeer();
@@ -690,7 +715,7 @@ export class RoomController {
     reconnect.purpose = 'leave';
     this.#leaveDeadline = new RoomDeadline(this.#time(), LEAVE_BUDGET_MS);
     reconnect.delays = LEAVE_RETRY_DELAYS_MS;
-    this.#setState({ phase: 'leaving' });
+    this.#setLeaving();
     if (this.#signaling === undefined) {
       // Waiting between attempts: try at once instead.
       reconnect.cancelTimer?.();
@@ -703,6 +728,11 @@ export class RoomController {
       this.#checkSignaling(this.#signaling);
     }
     this.#armLeave();
+  }
+
+  #setLeaving(): void {
+    const notice = this.#leaveNotice;
+    this.#setState(notice === 'left' ? { phase: 'leaving' } : { phase: 'leaving', notice });
   }
 
   /** Releases every resource and timer and returns to idle. The controller stays usable. */
@@ -995,16 +1025,22 @@ export class RoomController {
     }
     // A terminal leave sent nothing but ROOM_LEAVE on this connection, so a
     // refusal means the membership is already gone.
-    else if (this.#reconnect?.purpose === 'leave') this.#endRoom('left');
+    else if (this.#reconnect?.purpose === 'leave') this.#endRoom(this.#leaveNotice);
   }
 
   /** The service confirmed the leave, or closed the room first. */
   #leaveConfirmed(): void {
-    if (this.#reconnect?.purpose === 'leave') this.#endRoom('left');
-    else this.#endRoom('left', true);
+    this.#endRoom(
+      this.#leaveNotice,
+      this.#leaveNotice === 'left' && this.#reconnect?.purpose !== 'leave',
+    );
   }
 
   #signalingClosed(reason: SignalingCloseReason): void {
+    if (reason === 'unsupported_protocol') {
+      this.#endRoom('version');
+      return;
+    }
     // An unanswered configuration request is lost with its connection.
     this.#dropRtcConfigWait();
     if (this.#reconnect?.purpose === 'leave') {
@@ -1014,7 +1050,7 @@ export class RoomController {
       this.#signaling = undefined;
       this.#signalingReady = false;
       if (reason === 'closed') this.#attemptFailed();
-      else this.#endRoom('left');
+      else this.#endRoom(this.#leaveNotice);
       return;
     }
     const state = this.#state;
@@ -1045,7 +1081,10 @@ export class RoomController {
     this.#forgetMembership();
     // An idle connection closes quietly.
     if (!wasIdle) {
-      this.#setState({ phase: 'idle', notice: state.phase === 'leaving' ? 'left' : notice });
+      this.#setState({
+        phase: 'idle',
+        notice: state.phase === 'leaving' ? this.#leaveNotice : notice,
+      });
     }
   }
 
@@ -1076,7 +1115,7 @@ export class RoomController {
     const delay = reconnect.delays[reconnect.next];
     if (delay === undefined) {
       // A leave that could not reach the service is still a leave.
-      this.#endRoom(reconnect.purpose === 'leave' ? 'left' : 'session_unrecoverable');
+      this.#endRoom(reconnect.purpose === 'leave' ? this.#leaveNotice : 'session_unrecoverable');
       return;
     }
     reconnect.next += 1;
@@ -1181,7 +1220,9 @@ export class RoomController {
           message.payload.role !== membership.role ||
           !this.#acceptLease(attempt.anchor, message)
         ) {
-          this.#endRoom(reconnect.purpose === 'leave' ? 'left' : 'session_unrecoverable');
+          this.#endRoom(
+            reconnect.purpose === 'leave' ? this.#leaveNotice : 'session_unrecoverable',
+          );
           return;
         }
         if (reconnect.purpose === 'leave') this.#resumedToLeave(membership, message.payload);
@@ -1191,7 +1232,7 @@ export class RoomController {
         // For a leave, an unavailable membership is already what the user
         // wants. Otherwise, or for any other refusal, this attempt is over.
         if (reconnect.purpose === 'leave' && message.payload.code === 'SESSION_UNAVAILABLE') {
-          this.#endRoom('left');
+          this.#endRoom(this.#leaveNotice);
         } else {
           this.#attemptFailed();
         }
@@ -1216,7 +1257,7 @@ export class RoomController {
       snapshot.roomId !== membership.roomId ||
       snapshot.role !== membership.role
     ) {
-      this.#endRoom('left');
+      this.#endRoom(this.#leaveNotice);
       return;
     }
     this.#signalingReady = true;
@@ -1487,11 +1528,18 @@ export class RoomController {
       onApplicationMessage: (body) => {
         if (this.#checkPeer(peer)) this.localSync.receive(body);
       },
+      onSocialMessage: (body) => {
+        if (this.#checkPeer(peer)) this.#social.receive(body);
+      },
+      onSocialQuotaDrop: (type) => {
+        if (this.#checkPeer(peer)) this.#social.quotaDropped(type);
+      },
       onStateChange: (peerState, failure, cause) => {
         if (this.#checkPeer(peer)) this.#peerStateChanged(peerState, failure, cause);
       },
       onDisconnectRecovered: () => {
         if (!this.#checkPeer(peer)) return;
+        this.#social.interrupt(false);
         const state = this.#state;
         if (
           state.phase === 'in-room' &&
@@ -1507,6 +1555,7 @@ export class RoomController {
       },
       onDisconnectInterrupted: () => {
         if (!this.#checkPeer(peer)) return;
+        this.#social.interrupt(true);
         const state = this.#state;
         if (state.phase === 'in-room' && state.peer?.connection === 'connected') {
           this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'interrupted' } });
@@ -1698,7 +1747,23 @@ export class RoomController {
     const state = this.#state;
     if (state.phase !== 'in-room' || state.peer === null || peerState === 'closed') return;
     if (peerState === 'failed') {
+      if (failure === 'unsupported_protocol') {
+        this.#leaveMembership('version');
+        return;
+      }
+      if (
+        failure === 'peer_protocol' ||
+        failure === 'application_rate_limit' ||
+        failure === 'unexpected_channel'
+      ) {
+        if (this.#pairPolicyFailed) {
+          this.#leaveMembership('policy_end');
+          return;
+        }
+        this.#pairPolicyFailed = true;
+      }
       this.#clearSetup();
+      this.#social.detach();
       this.localSync.setChannel(undefined);
       this.#establishment = undefined;
       // The path last read for the failed session, before its snapshot goes.
@@ -1736,6 +1801,10 @@ export class RoomController {
       this.#recovering = false;
       const peer = this.#peer;
       if (peer) {
+        this.#social.bind(
+          (body) => (this.#checkPeer(peer) ? peer.sendSocialMessage(body) : 'unavailable'),
+          peer.interrupted,
+        );
         this.localSync.setChannel(
           (body) => this.#checkPeer(peer) && peer.sendApplicationMessage(body),
         );
@@ -1747,7 +1816,11 @@ export class RoomController {
       }
     }
     const connection: PeerConnectionView =
-      peerState !== 'connected' && this.#recovering ? 'recovering' : peerState;
+      peerState === 'connected' && this.#peer?.interrupted === true
+        ? 'interrupted'
+        : peerState !== 'connected' && this.#recovering
+          ? 'recovering'
+          : peerState;
     this.#setInRoom({ ...state, peer: { ...state.peer, connection } });
     // One snapshot per connected session, including each recovered one.
     if (peerState === 'connected') this.refreshDiagnostics();
@@ -1826,6 +1899,7 @@ export class RoomController {
     if (!keepSignaling) this.#closeSignaling();
     this.#forgetMembership();
     this.#setState({ phase: 'idle', notice });
+    this.#leaveNotice = 'left';
   }
 
   #cancelReconnect(): void {
@@ -1837,6 +1911,7 @@ export class RoomController {
   #closePeer(): void {
     this.#clearSetup();
     this.#abandonOffer();
+    this.#social.detach();
     this.localSync.setChannel(undefined);
     this.#establishment = undefined;
     const peer = this.#peer;
@@ -1893,6 +1968,21 @@ export class RoomController {
   #setState(state: RoomState): void {
     if (state === this.#state) return;
     this.#state = state;
+    const membership = this.#membership;
+    const remote = state.phase === 'in-room' ? state.peer?.participantId : undefined;
+    if (
+      this.#social.setPair(
+        membership === undefined || remote === undefined
+          ? undefined
+          : {
+              sessionId: membership.sessionId,
+              hostId: membership.role === 'host' ? membership.participantId : remote,
+              guestId: membership.role === 'guest' ? membership.participantId : remote,
+            },
+      )
+    ) {
+      this.#pairPolicyFailed = false;
+    }
     for (const listener of [...this.#listeners]) listener();
   }
 }

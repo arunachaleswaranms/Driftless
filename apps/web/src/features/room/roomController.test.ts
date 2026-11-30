@@ -46,7 +46,7 @@ function setup(options: { signalingUrl?: SignalingUrlResult; iceServers?: IceSer
   const prover = fakeProver();
   let negotiations = 0;
   const controller = new RoomController({
-    signalingUrl: options.signalingUrl ?? { ok: true, url: 'ws://localhost:4173/v1/signaling' },
+    signalingUrl: options.signalingUrl ?? { ok: true, url: 'ws://localhost:4173/v2/signaling' },
     iceServers: options.iceServers ?? { ok: true, iceServers: [] },
     createWebSocket: (url) => {
       const socket = new FakeWebSocket(url);
@@ -176,7 +176,7 @@ describe('peer application flooding and Local Sync recovery', () => {
     const deliver = (body: ApplicationBody, sequence: number) => {
       old.channel.receive(
         JSON.stringify({
-          protocolVersion: 1,
+          protocolVersion: 2,
           type: body.type,
           sequence,
           sentAt: 0,
@@ -298,7 +298,7 @@ describe('peer application flooding and Local Sync recovery', () => {
     const deliver = (peer: typeof old, body: ApplicationBody, sequence: number) => {
       peer.channel.receive(
         JSON.stringify({
-          protocolVersion: 1,
+          protocolVersion: 2,
           type: body.type,
           sequence,
           sentAt: 0,
@@ -473,7 +473,7 @@ describe('room entry', () => {
 
   it('creates a room and holds the invite in memory for the host', async () => {
     const { controller, socket, connections } = await hostInRoom();
-    expect(socket().url).toBe('ws://localhost:4173/v1/signaling');
+    expect(socket().url).toBe('ws://localhost:4173/v2/signaling');
     expect(socket().sent.map((message) => message.type)).toStrictEqual(['ROOM_CREATE']);
     expect(controller.getState()).toStrictEqual({
       phase: 'in-room',
@@ -896,7 +896,7 @@ describe('leave, disconnect, and cleanup', () => {
 
   it('fails closed on an invalid server message', async () => {
     const harness = await guestJoins(await hostInRoom());
-    harness.socket().deliverRaw('{"protocolVersion":1,"type":"ROOM_CLOSED"}');
+    harness.socket().deliverRaw('{"protocolVersion":2,"type":"ROOM_CLOSED"}');
     expect(harness.connection().closed).toBe(true);
     expect(harness.controller.getState()).toStrictEqual({
       phase: 'idle',

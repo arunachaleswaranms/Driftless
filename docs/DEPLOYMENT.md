@@ -12,14 +12,14 @@ Public signaling uses the trusted Unix ingress boundary. Plain browser WebSocket
                  HTTPS / WSS (TCP 443)
 browser ───────────────────────────────▶ TLS reverse proxy ──▶ static files (apps/web/dist)
                                             │
-                                            ├─ /v1/signaling ─▶ signaling service over isolated Unix socket (WebSocket)
+                                            ├─ /v2/signaling ─▶ signaling service over isolated Unix socket (WebSocket)
                                             └─ /healthz ──────▶ signaling service over isolated Unix socket
 
 browser ── STUN / TURN (UDP 3478, TCP 3478, TLS 5349, relay UDP range) ──▶ TURN server (coturn)
 browser ◀──────────────── WebRTC data channel, direct or via TURN ─────────────────▶ browser
 ```
 
-- The web client and the signaling service share one origin. The browser derives `wss://<its host>/v1/signaling` from its own `https` origin, and the build's Content Security Policy (`default-src 'self'`) admits exactly that socket. No other origin is contacted, except the STUN and TURN servers the ICE configuration names, which WebRTC reaches outside the CSP.
+- The web client and the signaling service share one origin. The browser derives `wss://<its host>/v2/signaling` from its own `https` origin, and the build's Content Security Policy (`default-src 'self'`) admits exactly that socket. No other origin is contacted, except the STUN and TURN servers the ICE configuration names, which WebRTC reaches outside the CSP.
 - The production signaling service listens only on its isolated filesystem socket. It never receives media.
 - The TURN server is a separate process, possibly on another host, sharing only the TURN secret with the signaling service.
 
@@ -64,9 +64,15 @@ SIGNALING_TURN_CREDENTIAL_TTL_SECONDS=3600
 
 ## Reverse proxy and TLS
 
-The proxy terminates TLS with a publicly trusted certificate, serves the static files, and forwards `/v1/signaling` and `/healthz` to the service. It must:
+### Coordinated protocol cutover
 
-- upgrade WebSocket connections on `/v1/signaling` (HTTP/1.1 `Upgrade`/`Connection` headers);
+Drain or end the old rooms before changing versions. Deploy matching v2 HTML and assets, signaling service, and edge routing as one release. Revalidate HTML and route `/v2/signaling` over the isolated Unix socket. An upgrade on the exact retired `/v1/signaling` route returns HTTP 426. Check this with a direct upgrade request. The browser treats an opaque failed upgrade as a generic connection failure.
+
+For rollback, drain or end v2 rooms and restore the matching v1 assets, service and route together. Each version uses a homogeneous pool and fresh membership. See the [protocol cutover ADR](adr/0009-protocol-v2-and-social-transport.md).
+
+The proxy terminates TLS with a publicly trusted certificate, serves the static files, and forwards `/v2/signaling` and `/healthz` to the service. It must:
+
+- upgrade WebSocket connections on `/v2/signaling` (HTTP/1.1 `Upgrade`/`Connection` headers);
 - forward the browser's `Origin` header unchanged, because the service's origin policy checks it;
 - keep the WebSocket open longer than the service's ping interval (5 s by default); an idle timeout of 60 s or more is enough, because the service's pings keep the connection active;
 - redirect `http` to `https` and never serve the application or signaling over plain HTTP or `ws://`;
@@ -141,7 +147,7 @@ Before any real-device test, from a browser on an outside network:
 
 1. `https://<host>/` loads with a valid certificate and no mixed-content warning; the response carries the headers above.
 2. `https://<host>/healthz` returns `{"status":"ok"}` and nothing else.
-3. Creating a room opens one `wss://<host>/v1/signaling` socket with no query string; the DevTools console shows no CSP violation and no error.
+3. Creating a room opens one `wss://<host>/v2/signaling` socket with no query string; the DevTools console shows no CSP violation and no error.
 4. A second browser joins with the room ID and invite secret; the address bar of both never contains them.
 5. **Connection diagnostics** show the expected build revision and **TURN configuration** (`Available` when TURN is configured).
 6. The service log contains only its fixed events: no secret, credential, identifier, address, or payload.

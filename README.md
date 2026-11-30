@@ -27,11 +27,11 @@ Public forced-relay TURN and broader device and network coverage remain release 
 
 ### Mode A - Local Sync
 
-Each participant selects a local copy of the same video. Local Sync exchanges media identity, readiness, and host playback commands; no media file is transferred. Monotonic clock observation, heartbeat and guest drift correction are implemented through Phase 3C. Chat and reactions remain later work.
+Each participant selects a local copy of the same video. Local Sync exchanges media identity, readiness, and host playback commands; no media file is transferred. Monotonic clock observation, heartbeat and guest drift correction are implemented through Phase 3C. The Phase 4B transport and browser state support chat and reactions. Their controls and presentation are planned for Phase 4C.
 
 **Implemented through Phase 3C:** independent local selection, bounded full-file identity, session-scoped identity exchange, match/mismatch, explicit readiness, host Play/Pause/Seek, and authoritative revisions. Both-ready establishes a paused host-position baseline; host heartbeats report authority and clock estimates for automatic guest drift correction.
 
-**Phase 3D** — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS. Chat and reactions remain future work.
+**Phase 3D** — QUALIFICATION PASS / INDEPENDENT FINAL REVIEW PASS.
 
 ### Mode B - Progressive Watch
 
@@ -105,7 +105,7 @@ npm run test:e2e                  # web Playwright regression (Chromium)
 npm run verify                    # check, then test:e2e
 ```
 
-`npm run test:e2e` starts its own signaling service on `127.0.0.1:8790` and a preview server that forwards `/v1/signaling` to it. To try a room by hand, run `npm run dev --workspace @driftless/signaling` (port 8787) and `npm run dev --workspace @driftless/web`, then open `http://localhost:5173` in two browser windows or profiles. The development server forwards `/v1/signaling` to the signaling service.
+`npm run test:e2e` starts its own signaling service on `127.0.0.1:8790` and a preview server that forwards `/v2/signaling` to it. To try a room by hand, run `npm run dev --workspace @driftless/signaling` (port 8787) and `npm run dev --workspace @driftless/web`, then open `http://localhost:5173` in two browser windows or profiles. The development server forwards `/v2/signaling` to the signaling service.
 
 Package details: [web client](apps/web/README.md), [protocol](packages/protocol/README.md), [signaling service](services/signaling/README.md).
 

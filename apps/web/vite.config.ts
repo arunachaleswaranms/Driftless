@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { RETIRED_SIGNALING_PATH, SIGNALING_PATH } from '../../packages/protocol/src/messages.js';
 import react from '@vitejs/plugin-react';
 import type { Plugin, ProxyOptions } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -35,7 +36,7 @@ function contentSecurityPolicy(): Plugin {
 }
 
 // The client opens its signaling WebSocket on its own origin, at
-// /v1/signaling, so a deployment can route that path to the signaling service
+// /v2/signaling, so a deployment can route that path to the signaling service
 // and the CSP needs no other origin. The development and preview servers do
 // the same here, forwarding the path to a local signaling service. The
 // target defaults to the service's development address and may be changed,
@@ -63,7 +64,8 @@ function loopbackTarget(value: string): string {
 // The Origin header is forwarded unchanged, so the signaling service applies
 // its own origin policy to the browser's real origin.
 const signalingProxy: Record<string, ProxyOptions> = {
-  '/v1/signaling': { target: SIGNALING_TARGET, ws: true, changeOrigin: false },
+  [SIGNALING_PATH]: { target: SIGNALING_TARGET, ws: true, changeOrigin: false },
+  [RETIRED_SIGNALING_PATH]: { target: SIGNALING_TARGET, ws: true, changeOrigin: false },
 };
 
 // The Git revision a build is made from, shown in connection diagnostics so

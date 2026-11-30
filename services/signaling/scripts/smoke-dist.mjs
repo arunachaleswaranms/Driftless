@@ -63,20 +63,20 @@ const health = await fetch(`http://${host}:${port}/healthz`, { headers: { connec
 assert.equal(health.status, 200);
 assert.equal(await health.text(), '{"status":"ok"}');
 
-const socket = new WebSocket(`ws://${host}:${port}/v1/signaling`, { origin: ORIGIN });
+const socket = new WebSocket(`ws://${host}:${port}/v2/signaling`, { origin: ORIGIN });
 await withTimeout(once(socket, 'open'), 'websocket open');
 socket.send(
-  JSON.stringify({ protocolVersion: 1, type: 'ROOM_CREATE', sequence: 0, sentAt: 0, payload: {} }),
+  JSON.stringify({ protocolVersion: 2, type: 'ROOM_CREATE', sequence: 0, sentAt: 0, payload: {} }),
 );
 const [data] = await withTimeout(once(socket, 'message'), 'ROOM_CREATED');
 const created = JSON.parse(data.toString('utf8'));
 assert.equal(created.type, 'ROOM_CREATED');
 assert.equal(created.payload.role, 'host');
 
-const guest = new WebSocket(`ws://${host}:${port}/v1/signaling`, { origin: ORIGIN });
+const guest = new WebSocket(`ws://${host}:${port}/v2/signaling`, { origin: ORIGIN });
 await withTimeout(once(guest, 'open'), 'guest websocket open');
 const envelope = (type, sequence, payload) =>
-  JSON.stringify({ protocolVersion: 1, type, sequence, sentAt: 0, payload });
+  JSON.stringify({ protocolVersion: 2, type, sequence, sentAt: 0, payload });
 guest.send(
   envelope('ROOM_JOIN', 0, {
     roomId: created.payload.roomId,
@@ -100,7 +100,7 @@ const lostNotice = once(socket, 'message');
 guest.terminate();
 const [lostData] = await withTimeout(lostNotice, 'RECONNECTING notice');
 assert.equal(JSON.parse(lostData.toString('utf8')).payload.signaling, 'RECONNECTING');
-const resumed = new WebSocket(`ws://${host}:${port}/v1/signaling`, { origin: ORIGIN });
+const resumed = new WebSocket(`ws://${host}:${port}/v2/signaling`, { origin: ORIGIN });
 await withTimeout(once(resumed, 'open'), 'resume websocket open');
 const { sessionId, participantId, resumeSecret } = joined.payload;
 resumed.send(envelope('SESSION_RESUME_BEGIN', 0, { sessionId, participantId }));

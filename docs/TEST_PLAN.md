@@ -227,6 +227,8 @@ Phase 2C implements, in same-host automation only, injected signaling loss, peer
 
 ## Compatibility Evidence
 
+The Phase 4B software gate adds the frozen canonical fixtures, deterministic arrival and pair-lifecycle tests, and `apps/web/e2e/social.spec.ts` in Chromium. Run `node apps/web/scripts/verify-protocol-cutover.mjs` after `npm run build` to test the current deployment and the exact archived v1 baseline in private loopback fixtures. See the [Phase 4B evidence](evidence/phase4b/2026-11-30-local-verification.md) for execution results and measurement limits.
+
 The status vocabulary and target tiers live in [COMPATIBILITY.md](COMPATIBILITY.md). A combination moves to `SUPPORTED` only when its defined functional, network, device, security, and regression gates pass on recorded versions. `SPIKE ONLY` and `PARTIAL` must identify limitations and must not be marketed as support.
 
 ## Test Artifacts

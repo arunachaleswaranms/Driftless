@@ -1,4 +1,5 @@
 import {
+  CLIENT_PROTOCOL_CLOSE,
   MAX_SIGNALING_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   fitsUtf8Bytes,
@@ -28,7 +29,7 @@ export type ClientBody = ClientMessage extends infer Message
  * that is not a valid, correctly sequenced server message; the client closed
  * the connection rather than act on it.
  */
-export type SignalingCloseReason = 'closed' | 'protocol_error';
+export type SignalingCloseReason = 'closed' | 'protocol_error' | 'unsupported_protocol';
 
 export interface SignalingClientOptions {
   readonly url: string;
@@ -42,8 +43,6 @@ export interface SignalingClientOptions {
 }
 
 const OPEN = 1;
-/** Close code for a client that received an invalid message. */
-const PROTOCOL_ERROR_CODE = 1002;
 const NORMAL_CLOSURE_CODE = 1000;
 
 /**
@@ -164,15 +163,28 @@ export class SignalingClient {
     if (this.#finished) return;
     // Binary data is never valid, and the shared parser bounds the size.
     const parsed = typeof data === 'string' ? parseServerMessage(data) : undefined;
-    if (parsed?.ok !== true || parsed.message.sequence <= this.#lastServerSequence) {
-      const socket = this.#socket;
-      this.#release();
-      socket?.close(PROTOCOL_ERROR_CODE);
-      this.#options.onClose('protocol_error');
+    if (parsed?.ok !== true) {
+      this.#endForProtocol(
+        parsed?.code === 'UNSUPPORTED_PROTOCOL' ? 'unsupported_protocol' : 'protocol_error',
+      );
       return;
     }
-    this.#lastServerSequence = parsed.message.sequence;
-    this.#options.onMessage(parsed.message);
+    const { message } = parsed;
+    if (message.sequence <= this.#lastServerSequence) {
+      this.#endForProtocol('protocol_error');
+      return;
+    }
+    this.#lastServerSequence = message.sequence;
+    if (message.type === 'ERROR' && message.payload.code === 'UNSUPPORTED_PROTOCOL') {
+      this.#endForProtocol('unsupported_protocol');
+      return;
+    }
+    this.#options.onMessage(message);
+  }
+
+  #endForProtocol(reason: Exclude<SignalingCloseReason, 'closed'>): void {
+    this.close(CLIENT_PROTOCOL_CLOSE);
+    this.#options.onClose(reason);
   }
 
   /** Detaches every handler, so no late socket event can reach the client. */

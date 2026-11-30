@@ -37,7 +37,7 @@ import {
   type SessionId,
 } from './identifiers.js';
 
-/** Domain separator of protocol version 1 resume proofs. */
+/** Domain separator of the original and unchanged resume proof format. */
 export const RESUME_PROOF_DOMAIN = 'driftless-resume-v1';
 
 /** Length of `resumeProofInput`'s result, in bytes. */

@@ -93,7 +93,7 @@ const connectScript = String.raw`
   const [socketPath, origin, ...assertions] = process.argv.slice(1);
   const req = http.get({
     socketPath,
-    path: '/v1/signaling',
+    path: '/v2/signaling',
     agent: false,
     headers: [
       'Host', 'localhost', 'Connection', 'Upgrade', 'Upgrade', 'websocket',
@@ -147,14 +147,14 @@ async function verifyTlsEdge() {
       }),
     ]);
     const ca = readFileSync(cert);
-    const get = (assertedOrigin, headers) =>
+    const get = (assertedOrigin, headers, requestPath = '/v2/signaling') =>
       new Promise((resolve, reject) => {
         const connection = httpsGet({
           host: '127.0.0.1',
           port,
           ca,
           servername: 'driftless.invalid',
-          path: '/v1/signaling',
+          path: requestPath,
           agent: false,
           headers: [
             'Host',
@@ -197,6 +197,7 @@ async function verifyTlsEdge() {
       '192.0.2.11',
     ];
     assert.equal(await get(origin, forged), 101);
+    assert.equal(await get(origin, forged, '/v1/signaling'), 426);
     assert.equal(await get('https://untrusted.example', forged), 403);
     await assert.rejects(get(origin, ['X-Fixture', 'x'.repeat(8192)]), { code: 'ECONNRESET' });
 
@@ -208,7 +209,7 @@ async function verifyTlsEdge() {
     });
     incompleteHeader.on('error', () => undefined);
     incompleteHeader.on('secureConnect', () =>
-      incompleteHeader.write('GET /v1/signaling HTTP/1.1\r\nHost:'),
+      incompleteHeader.write('GET /v2/signaling HTTP/1.1\r\nHost:'),
     );
     held.push(incompleteHeader);
     for (let index = 0; index < 128; index += 1) {

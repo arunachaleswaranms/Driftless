@@ -41,7 +41,7 @@ export type LogEvent =
   | { readonly event: 'server_stopped' }
   | {
       readonly event: 'upgrade_rejected';
-      readonly reason: 'path' | 'query' | 'origin' | 'source' | 'capacity' | 'stopping';
+      readonly reason: 'path' | 'version' | 'query' | 'origin' | 'source' | 'capacity' | 'stopping';
       readonly status: number;
     }
   | { readonly event: 'connection_opened'; readonly connection: number }

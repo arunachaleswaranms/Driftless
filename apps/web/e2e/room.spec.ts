@@ -121,7 +121,7 @@ test('connects a host and a guest over a real data channel and proves traffic bo
   const origin = new URL(baseURL ?? '');
   for (const peer of [host, guest]) {
     expect(peer.sockets.map((socket) => socket.url())).toEqual([
-      `ws://${origin.host}/v1/signaling`,
+      `ws://${origin.host}/v2/signaling`,
     ]);
     for (const { method, url } of peer.requests) {
       const parsed = new URL(url);
