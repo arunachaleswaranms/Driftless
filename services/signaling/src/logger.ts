@@ -5,6 +5,8 @@ import type {
   RoomClosedReason,
 } from '@driftless/protocol';
 import type { NegotiationStep } from './roomStore.js';
+import { createServiceClock } from './clock.js';
+import { TokenBucket } from './rateLimiter.js';
 
 /** Why a client message was not processed. Fixed tokens only. */
 export type RejectionDetail =
@@ -34,11 +36,12 @@ export type TransportErrorDetail = 'oversized' | 'invalid_frame' | 'socket' | 'l
  * Individual candidates are not logged at all.
  */
 export type LogEvent =
-  | { readonly event: 'server_started'; readonly host: string; readonly port: number }
+  | { readonly event: 'server_started'; readonly mode: 'direct-loopback'; readonly port: number }
+  | { readonly event: 'server_started'; readonly mode: 'trusted-unix-proxy' }
   | { readonly event: 'server_stopped' }
   | {
       readonly event: 'upgrade_rejected';
-      readonly reason: 'path' | 'query' | 'origin' | 'capacity' | 'stopping';
+      readonly reason: 'path' | 'query' | 'origin' | 'source' | 'capacity' | 'stopping';
       readonly status: number;
     }
   | { readonly event: 'connection_opened'; readonly connection: number }
@@ -97,14 +100,18 @@ export interface Logger {
 
 /** Writes one JSON object per line to the given sink (stdout by default). */
 export function createJsonLogger(
-  write: (line: string) => void = (line) => {
-    process.stdout.write(line);
-  },
-  clock: () => number = Date.now,
+  sink: Pick<NodeJS.WritableStream, 'write'> & {
+    readonly writableNeedDrain: boolean;
+  } = process.stdout,
+  clock: () => number = createServiceClock(),
 ): Logger {
+  const limiter = new TokenBucket({ burst: 32, perSecond: 8 }, clock());
   return {
     log(event) {
-      write(`${JSON.stringify({ time: new Date(clock()).toISOString(), ...event })}\n`);
+      const now = clock();
+      if (sink.writableNeedDrain || !limiter.tryTake(now)) return;
+      const line = `${JSON.stringify({ time: new Date(now).toISOString(), ...event })}\n`;
+      if (Buffer.byteLength(line) <= 512) sink.write(line);
     },
   };
 }

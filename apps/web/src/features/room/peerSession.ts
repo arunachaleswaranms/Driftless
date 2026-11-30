@@ -16,6 +16,7 @@ import {
   type PeerMessage,
   type SessionId,
 } from '@driftless/protocol';
+import { RoomDeadline, type TimeSample } from './roomDeadline.ts';
 import type { StatsReportLike } from './connectionStats.ts';
 import { browserTimers, type Cancel, type Timers } from './reconnectSchedule.ts';
 import { offersTurn } from './rtcConfig.ts';
@@ -145,6 +146,8 @@ export const PEER_APPLICATION_RATE_BURST = 32;
 export const PEER_APPLICATION_RATE_PER_SECOND = 8;
 
 export interface PeerSessionOptions {
+  readonly mayAct?: () => boolean;
+  readonly time?: () => TimeSample;
   readonly onApplicationMessage?: (body: ApplicationBody) => void;
   readonly role: ParticipantRole;
   /** The room session both participants belong to; bound into the handshake. */
@@ -184,6 +187,7 @@ export interface PeerSessionOptions {
    * Diagnostic only.
    */
   readonly onDisconnectRecovered?: () => void;
+  readonly onDisconnectInterrupted?: () => void;
   /** The disconnect grace timer; the browser's by default. */
   readonly timers?: PeerTimers;
 }
@@ -217,6 +221,7 @@ export class PeerSession {
   #state: PeerSessionState = 'negotiating';
   /** The one pending disconnect grace timer, while the connection is `disconnected`. */
   #disconnectGrace: Cancel | undefined;
+  #disconnectDeadline: RoomDeadline | undefined;
   #connection: PeerConnectionLike | undefined;
   #channel: DataChannelLike | undefined;
 
@@ -250,6 +255,7 @@ export class PeerSession {
 
   /** Only this boundary writes application JSON to the channel. */
   sendApplicationMessage(body: ApplicationBody): boolean {
+    if (!this.#mayAct()) return false;
     if (this.#options.role !== 'host' && ['PLAY', 'PAUSE', 'SEEK'].includes(body.type))
       return false;
     if (
@@ -336,6 +342,7 @@ export class PeerSession {
    */
   async start(): Promise<void> {
     if (this.#options.role !== 'host' || this.#connection !== undefined || !this.#live) return;
+    if (!this.#mayAct()) return;
     const connection = this.#createConnection();
     if (connection === undefined) return;
     try {
@@ -354,6 +361,7 @@ export class PeerSession {
   /** Guest: applies the host's offer, then sends the answer. */
   async acceptOffer(sdp: string): Promise<void> {
     if (this.#options.role !== 'guest' || this.#connection !== undefined || !this.#live) return;
+    if (!this.#mayAct()) return;
     const connection = this.#createConnection();
     if (connection === undefined) return;
     this.#remoteDescription = 'applying';
@@ -494,7 +502,19 @@ export class PeerSession {
   }
 
   #owns(connection: PeerConnectionLike): boolean {
-    return this.#live && this.#connection === connection;
+    return this.#live && this.#connection === connection && this.#mayAct();
+  }
+
+  #mayAct(): boolean {
+    if (this.#options.mayAct?.() === false) return false;
+    if (
+      this.#disconnectDeadline !== undefined &&
+      this.#disconnectDeadline.remaining(this.#time()) <= 0
+    ) {
+      this.#connectionLost('disconnect_timeout');
+      return false;
+    }
+    return true;
   }
 
   /** Sends the local description; then any candidates gathered meanwhile. */
@@ -576,6 +596,7 @@ export class PeerSession {
     switch (state) {
       case 'disconnected': {
         if (this.#disconnectGrace !== undefined) return;
+        this.#disconnectDeadline = new RoomDeadline(this.#time(), PEER_DISCONNECT_GRACE_MS);
         const grace: Cancel = this.#timers.schedule(PEER_DISCONNECT_GRACE_MS, () => {
           // Powerless once cancelled, replaced, or the session is over.
           if (this.#disconnectGrace !== grace || !this.#owns(connection)) return;
@@ -583,6 +604,7 @@ export class PeerSession {
           this.#connectionLost('disconnect_timeout');
         });
         this.#disconnectGrace = grace;
+        this.#options.onDisconnectInterrupted?.();
         return;
       }
       case 'failed':
@@ -608,7 +630,18 @@ export class PeerSession {
   #cancelDisconnectGrace(): void {
     const cancel = this.#disconnectGrace;
     this.#disconnectGrace = undefined;
+    this.#disconnectDeadline = undefined;
     cancel?.();
+  }
+
+  #time(): TimeSample {
+    if (this.#options.time !== undefined) return this.#options.time();
+    const now = this.#options.clock();
+    return { monotonic: now, wall: now };
+  }
+
+  setupExpired(): void {
+    this.#fail('connection_failed');
   }
 
   /** Guest: accepts exactly one channel, the expected control channel. */
@@ -644,10 +677,11 @@ export class PeerSession {
     channel.binaryType = 'arraybuffer';
     const greetsFirst = this.#options.role === 'host';
     channel.onopen = () => {
-      if (this.#channel === channel && this.#live && greetsFirst) this.#sendHello();
+      if (this.#channel === channel && this.#live && greetsFirst && this.#mayAct())
+        this.#sendHello();
     };
     channel.onmessage = (event: MessageEvent) => {
-      if (this.#channel === channel && this.#live) this.#peerMessage(event.data);
+      if (this.#channel === channel && this.#live && this.#mayAct()) this.#peerMessage(event.data);
     };
     channel.onclose = () => {
       if (this.#channel === channel && this.#live) this.#fail('channel_closed');

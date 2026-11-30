@@ -311,6 +311,12 @@ export class RoomStore {
     return this.#bindings.get(key)?.expiresAt;
   }
 
+  /** Applies due transitions for an already bound, authenticated connection. */
+  expireBinding(key: MemberKey, now: number): ExpiryEvent | undefined {
+    const room = this.#bindings.get(key);
+    return room === undefined ? undefined : this.#expireRoom(room, now);
+  }
+
   createRoom(key: MemberKey, now: number): CreateRoomResult {
     if (this.#bindings.has(key)) return { ok: false, code: 'INVALID_STATE' };
     if (this.#rooms.size >= this.#maxRooms) return { ok: false, code: 'SERVER_ERROR' };
@@ -363,13 +369,19 @@ export class RoomStore {
     roomId: RoomId,
     inviteSecret: InviteSecret,
     now: number,
+    onExpiry?: (event: ExpiryEvent) => void,
   ): JoinRoomResult {
     if (this.#bindings.has(key)) return { ok: false, code: 'INVALID_STATE' };
 
     const room = this.#rooms.get(roomId);
     const presented = digestInviteSecret(inviteSecret);
     const authorized = digestsEqual(presented, room?.secretDigest ?? this.#decoyDigest);
-    if (room === undefined || !authorized || now >= room.expiresAt) {
+    if (room === undefined || !authorized) {
+      return { ok: false, code: 'ROOM_UNAVAILABLE' };
+    }
+    const expiry = this.#expireRoom(room, now);
+    if (expiry !== undefined) onExpiry?.(expiry);
+    if (expiry?.kind === 'room_closed' || room.host.key === undefined) {
       return { ok: false, code: 'ROOM_UNAVAILABLE' };
     }
     if (room.guest !== undefined) return { ok: false, code: 'ROOM_FULL' };
@@ -429,7 +441,7 @@ export class RoomStore {
     if (room === undefined || participant === undefined) return { ok: false };
     this.#bindings.delete(key);
     participant.key = undefined;
-    participant.graceEndsAt = now + this.#reconnectGraceMs;
+    participant.graceEndsAt = Math.min(room.expiresAt, now + this.#reconnectGraceMs);
     const peer = participant.role === 'host' ? room.guest : room.host;
     return {
       ok: true,
@@ -454,6 +466,7 @@ export class RoomStore {
     challenge: ResumeChallenge,
     proof: ResumeProof,
     now: number,
+    onExpiry?: (event: ExpiryEvent) => void,
   ): ResumeResult {
     if (this.#bindings.has(key)) return { ok: false, code: 'INVALID_STATE' };
     const room = this.#sessions.get(sessionId);
@@ -468,14 +481,16 @@ export class RoomStore {
       challenge,
       proof,
     );
+    if (room === undefined || participant === undefined || !proven) {
+      return { ok: false, code: 'SESSION_UNAVAILABLE' };
+    }
+    const expiry = this.#expireRoom(room, now);
+    if (expiry !== undefined) onExpiry?.(expiry);
     if (
-      room === undefined ||
-      participant === undefined ||
-      !proven ||
+      expiry?.kind === 'room_closed' ||
+      (participant.role === 'guest' && room.guest !== participant) ||
       participant.key !== undefined ||
-      participant.graceEndsAt === undefined ||
-      now >= participant.graceEndsAt ||
-      now >= room.expiresAt
+      participant.graceEndsAt === undefined
     ) {
       return { ok: false, code: 'SESSION_UNAVAILABLE' };
     }
@@ -625,22 +640,8 @@ export class RoomStore {
   expireDue(now: number): ExpiryEvent[] {
     const events: ExpiryEvent[] = [];
     for (const room of this.#rooms.values()) {
-      const { host, guest } = room;
-      if (now >= room.expiresAt || isGraceOver(host, now)) {
-        this.#delete(room);
-        events.push({
-          kind: 'room_closed',
-          reason: now >= room.expiresAt ? 'EXPIRED' : 'HOST_RECONNECT_TIMEOUT',
-          connected: [host, guest].flatMap((participant) =>
-            participant?.key === undefined
-              ? []
-              : [{ ...member(participant), key: participant.key }],
-          ),
-        });
-      } else if (guest !== undefined && isGraceOver(guest, now)) {
-        this.#removeGuest(room);
-        events.push({ kind: 'guest_timed_out', guest: member(guest), host: member(host) });
-      }
+      const event = this.#expireRoom(room, now);
+      if (event !== undefined) events.push(event);
     }
     return events;
   }
@@ -650,6 +651,25 @@ export class RoomStore {
     this.#rooms.clear();
     this.#sessions.clear();
     this.#bindings.clear();
+  }
+
+  #expireRoom(room: Room, now: number): ExpiryEvent | undefined {
+    const { host, guest } = room;
+    if (now >= room.expiresAt || isGraceOver(host, now)) {
+      this.#delete(room);
+      return {
+        kind: 'room_closed',
+        reason: now >= room.expiresAt ? 'EXPIRED' : 'HOST_RECONNECT_TIMEOUT',
+        connected: [host, guest].flatMap((participant) =>
+          participant?.key === undefined ? [] : [{ ...member(participant), key: participant.key }],
+        ),
+      };
+    }
+    if (guest !== undefined && isGraceOver(guest, now)) {
+      this.#removeGuest(room);
+      return { kind: 'guest_timed_out', guest: member(guest), host: member(host) };
+    }
+    return undefined;
   }
 
   #startNegotiation(room: Room, negotiationId: NegotiationId): void {

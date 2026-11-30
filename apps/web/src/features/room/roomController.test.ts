@@ -64,6 +64,7 @@ function setup(options: { signalingUrl?: SignalingUrlResult; iceServers?: IceSer
     },
     proveResume: prover.prove,
     clock: () => 0,
+    monotonicClock: () => timers.now,
     timers,
   });
   const states: RoomState[] = [];
@@ -96,7 +97,7 @@ async function hostInRoom(harness: Harness = setup()) {
       resumeSecret: HOST_RESUME,
       participantId: HOST_ID,
       role: 'host',
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -149,7 +150,7 @@ async function guestInRoom(harness: Harness = setup()) {
       participantId: GUEST_ID,
       role: 'guest',
       peer: { participantId: HOST_ID, role: 'host' },
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -348,7 +349,7 @@ describe('peer application flooding and Local Sync recovery', () => {
       remoteReady: false,
     });
     expect(h.connections).toHaveLength(1);
-    expect(h.timers.pendingDelays).toEqual([HOST_RECOVERY_DELAY_MS]);
+    expect(h.timers.pendingDelays).toEqual([3_600_000, 12_000, HOST_RECOVERY_DELAY_MS]);
     await h.timers.advance(HOST_RECOVERY_DELAY_MS);
     const fresh = await connectHost(h);
     expect(h.connections).toHaveLength(2);
@@ -387,6 +388,83 @@ describe('peer application flooding and Local Sync recovery', () => {
 });
 
 describe('room entry', () => {
+  it('cancels one unanswered opening intent across socket open and the response wait', async () => {
+    const h = setup();
+    h.controller.createRoom();
+    await h.timers.advance(4000);
+    h.socket().open();
+    await flush();
+    expect(h.socket().sentOfType('ROOM_CREATE')).toHaveLength(1);
+    await h.timers.advance(999);
+    expect(h.controller.getState().phase).toBe('opening');
+    await h.timers.advance(1);
+    expect(h.controller.getState()).toStrictEqual({ phase: 'idle', notice: 'connect_failed' });
+    expect(h.socket().closeCalls).toStrictEqual([1000]);
+    expect(h.timers.pendingCount).toBe(0);
+  });
+
+  it.each([-1, 0, 1])('settles opening before effects at deadline%+i ms', async (offset) => {
+    const h = setup();
+    h.controller.createRoom();
+    h.socket().open();
+    await flush();
+    h.timers.now = 5000 + offset;
+    h.socket().deliver({
+      type: 'ROOM_CREATED',
+      payload: {
+        roomId: ROOM_ID,
+        sessionId: SESSION_ID,
+        participantId: HOST_ID,
+        role: 'host',
+        inviteSecret: SECRET,
+        resumeSecret: HOST_RESUME,
+        expiresAt: 60_000,
+      },
+    });
+    if (offset < 0) expect(h.controller.getState().phase).toBe('in-room');
+    else {
+      expect(h.controller.getState()).toStrictEqual({ phase: 'idle', notice: 'connect_failed' });
+      expect(h.timers.pendingCount).toBe(0);
+    }
+  });
+
+  it('expires before processing an effect when the original request anchor is due', async () => {
+    const h = setup();
+    h.controller.createRoom();
+    h.socket().open();
+    await flush();
+    h.timers.now = 250;
+    h.socket().deliver({
+      type: 'ROOM_CREATED',
+      payload: {
+        roomId: ROOM_ID,
+        sessionId: SESSION_ID,
+        participantId: HOST_ID,
+        role: 'host',
+        inviteSecret: SECRET,
+        resumeSecret: HOST_RESUME,
+        expiresAt: 1000,
+      },
+    });
+    h.timers.now = 1000;
+    h.socket().deliver({
+      type: 'ROOM_PARTICIPANT_JOINED',
+      payload: { participant: { participantId: GUEST_ID, role: 'guest' } },
+    });
+    expect(h.connections).toHaveLength(0);
+    expect(h.controller.getState()).toStrictEqual({ phase: 'idle', notice: 'room_expired' });
+  });
+
+  it('closes a bound leave transport when its five-second acknowledgement deadline is due', async () => {
+    const h = await hostInRoom();
+    h.controller.leaveRoom();
+    expect(h.controller.getState()).toStrictEqual({ phase: 'leaving' });
+    h.timers.now = 5000;
+    h.socket().deliver({ type: 'ROOM_LEFT', payload: {} });
+    expect(h.controller.getState()).toStrictEqual({ phase: 'idle', notice: 'left' });
+    expect(h.socket().closeCalls).toStrictEqual([1000]);
+    expect(h.timers.pendingCount).toBe(0);
+  });
   it('opens no socket until the user acts', () => {
     const { sockets, connections } = setup();
     expect(sockets).toHaveLength(0);
@@ -438,13 +516,47 @@ describe('room entry', () => {
     expect(controller.getState()).toStrictEqual({ phase: 'idle', notice: 'invalid_join_details' });
     controller.joinRoom(ROOM_ID, 'secret');
     controller.joinRoom(SECRET, ROOM_ID);
+    controller.joinRoom(' '.repeat(128) + ROOM_ID, SECRET);
+    controller.joinRoom(ROOM_ID, SECRET + ' '.repeat(128));
     expect(sockets).toHaveLength(0);
+  });
+
+  it('expires the initial guest offer window at equality despite duplicate presence', async () => {
+    const h = await guestInRoom();
+    h.timers.now = 6999;
+    h.socket().deliver({
+      type: 'ROOM_PARTICIPANT_CONNECTION',
+      payload: {
+        participantId: HOST_ID,
+        signaling: 'CONNECTED',
+        activeNegotiationId: null,
+        negotiationCount: 0,
+      },
+    });
+    expect(inRoom(h.controller.getState()).peer?.connection).toBe('negotiating');
+    h.timers.now = 7000;
+    h.socket().deliver({
+      type: 'RTC_OFFER',
+      payload: { negotiationId: 'N'.repeat(24) as NegotiationId, sdp: 'v=0' },
+    });
+    expect(inRoom(h.controller.getState()).peer?.connection).toBe('failed');
+    expect(h.connections).toHaveLength(0);
+  });
+
+  it('fences a native offer completion when the original setup deadline is due', async () => {
+    const h = await guestJoins(await hostInRoom());
+    const pc = h.connection();
+    h.timers.now = 12_000;
+    await pc.settle('createOffer');
+    expect(pc.closed).toBe(true);
+    expect(h.socket().sentOfType('RTC_OFFER')).toHaveLength(0);
+    expect(inRoom(h.controller.getState()).peer?.connection).toBe('recovering');
   });
 
   it.each([
     ['ROOM_UNAVAILABLE', 'room_unavailable'],
-    ['ROOM_FULL', 'room_full'],
-    ['INVALID_STATE', 'request_rejected'],
+    ['ROOM_FULL', 'room_unavailable'],
+    ['INVALID_STATE', 'room_unavailable'],
   ] as const)(
     'maps a refused join (%s) to a sanitized notice and creates no peer',
     async (code, notice) => {
@@ -489,7 +601,7 @@ describe('room entry', () => {
     controller.createRoom();
     const first = socket();
     controller.leaveRoom();
-    expect(controller.getState()).toStrictEqual({ phase: 'idle', notice: null });
+    expect(controller.getState()).toStrictEqual({ phase: 'idle', notice: 'opening_cancelled' });
     first.open();
     await flush();
     expect(first.sentText).toStrictEqual([]);
@@ -670,7 +782,7 @@ describe('stale asynchronous events', () => {
         resumeSecret: HOST_RESUME,
         participantId: HOST_ID,
         role: 'host',
-        expiresAt: 1,
+        expiresAt: 3_600_000,
       },
     });
     const roomB = harness.controller.getState();

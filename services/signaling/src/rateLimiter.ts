@@ -14,6 +14,7 @@ export interface RateLimit {
  * traffic. It is an implementation and security bound, not a measured limit.
  */
 export const DEFAULT_RATE_LIMIT: RateLimit = { burst: 48, perSecond: 10 };
+const UNITS_PER_TOKEN = 10_000;
 
 /**
  * Deterministic token bucket. The caller supplies the time, so tests need no
@@ -32,9 +33,11 @@ export class TokenBucket {
     if (!Number.isFinite(limit.perSecond) || limit.perSecond <= 0) {
       throw new RangeError('perSecond must be positive and finite');
     }
-    this.#capacity = limit.burst;
-    this.#perMs = limit.perSecond / 1000;
-    this.#tokens = limit.burst;
+    // The frozen rates are in tenths of a token per second. At millisecond
+    // resolution, integer units preserve exact fractional refill boundaries.
+    this.#capacity = limit.burst * UNITS_PER_TOKEN;
+    this.#perMs = (limit.perSecond * UNITS_PER_TOKEN) / 1000;
+    this.#tokens = this.#capacity;
     this.#last = now;
   }
 
@@ -43,8 +46,8 @@ export class TokenBucket {
     const elapsed = Math.max(0, now - this.#last);
     this.#last = Math.max(this.#last, now);
     this.#tokens = Math.min(this.#capacity, this.#tokens + elapsed * this.#perMs);
-    if (this.#tokens < 1) return false;
-    this.#tokens -= 1;
+    if (this.#tokens < UNITS_PER_TOKEN) return false;
+    this.#tokens -= UNITS_PER_TOKEN;
     return true;
   }
 }

@@ -15,6 +15,8 @@ import {
   ERROR_MESSAGES,
   MAX_PROTOCOL_VIOLATIONS,
   SignalingController,
+  MAX_UNBOUND_RESERVATIONS,
+  UNBOUND_LEASE_MS,
   type Connection,
 } from '../src/controller.js';
 import { createMemoryLogger } from '../src/logger.js';
@@ -48,16 +50,19 @@ function harness(options: { rateLimit?: RateLimit; store?: RoomStore } = {}) {
     rateLimit: options.rateLimit ?? { burst: 1000, perSecond: 1000 },
   });
 
-  function connect(): TestClient {
+  function connect(rejectOutput?: (message: ServerMessage) => boolean): TestClient {
     const received: ServerMessage[] = [];
     const raw: string[] = [];
     const closes: { code: number; reason: string }[] = [];
     let sequence = 0;
     const connection = controller.connect({
       send(text) {
+        const message = parseStrict(text);
+        if (rejectOutput?.(message) === true) return false;
         raw.push(text);
         // Every server message must pass the strict protocol parser.
-        received.push(parseStrict(text));
+        received.push(message);
+        return true;
       },
       close(code, reason) {
         closes.push({ code, reason });
@@ -351,6 +356,83 @@ describe('sequence rules', () => {
 });
 
 describe('abuse bounds', () => {
+  it('fences the triggering operation if an expiry notice discovers a slow bound transport', () => {
+    const h = harness();
+    const host = h.connect((message) => message.type === 'ROOM_PARTICIPANT_LEFT');
+    host.send('ROOM_CREATE');
+    const created = expectType(host.last(), 'ROOM_CREATED');
+    const guest = h.connect();
+    guest.send('ROOM_JOIN', {
+      roomId: created.payload.roomId,
+      inviteSecret: created.payload.inviteSecret,
+    });
+    guest.connection.transportClosed(1006);
+    h.clock.advance(GRACE);
+    host.send('ROOM_CREATE');
+    expect(host.connection.state).toBe('CLOSED');
+    expect(host.received.filter((message) => message.type === 'ROOM_CREATED')).toHaveLength(1);
+    expect(h.store.roomCount).toBe(1);
+    expect(h.store.memberCount).toBe(1);
+    expect(h.controller.transportCounts).toStrictEqual({
+      unbound: 0,
+      bound: 0,
+      'closing-reserved': 0,
+      'closing-terminal': 1,
+    });
+  });
+
+  it('gives the last reservation to the host and fences a terminal guest until observed closure', () => {
+    const h = harness();
+    const { host, guest } = h.roomPair();
+    const idle = Array.from({ length: MAX_UNBOUND_RESERVATIONS - 1 }, () => h.connect());
+    expect(h.controller.connectionCount).toBe(65);
+    host.send('ROOM_LEAVE');
+    expectType(host.last(), 'ROOM_LEFT');
+    expectType(guest.last(), 'ROOM_CLOSED');
+    expect(host.connection.state).toBe('NOT_IN_ROOM');
+    expect(guest.connection.state).toBe('CLOSED');
+    expect(h.controller.hasUpgradeCapacity).toBe(false);
+    let decoded = false;
+    guest.connection.receiveText(() => {
+      decoded = true;
+      return '{}';
+    });
+    guest.connection.pong();
+    expect(decoded).toBe(false);
+    expect(h.controller.connectionCount).toBe(65);
+    h.controller.sweep();
+    expect(guest.closes).toHaveLength(1);
+    expect(h.controller.connectionCount).toBe(65);
+    guest.connection.transportClosed(1001);
+    guest.connection.transportClosed(1006);
+    expect(h.controller.connectionCount).toBe(64);
+    expect(h.controller.hasUpgradeCapacity).toBe(false);
+    idle[0]?.connection.transportClosed(1001);
+    expect(h.controller.hasUpgradeCapacity).toBe(true);
+    expect(h.store.roomCount).toBe(0);
+  });
+
+  it.each([-1, 0, 1])(
+    'checks the absolute unbound lease before decoding at deadline%+i ms',
+    (offset) => {
+      const h = harness();
+      const client = h.connect();
+      h.clock.advance(UNBOUND_LEASE_MS - 1);
+      client.connection.pong();
+      h.clock.advance(1 + offset);
+      client.send('ROOM_CREATE');
+      if (offset === -1) {
+        expectType(client.last(), 'ROOM_CREATED');
+        return;
+      }
+      expect(client.received).toHaveLength(0);
+      expect(client.connection.state).toBe('CLOSED');
+      expect(h.controller.connectionCount).toBe(1);
+      h.controller.sweep();
+      expect(client.closes).toHaveLength(1);
+    },
+  );
+
   it(`closes a connection after ${String(MAX_PROTOCOL_VIOLATIONS)} invalid messages`, () => {
     const h = harness();
     const { host, guest } = h.roomPair();
@@ -396,18 +478,20 @@ describe('abuse bounds', () => {
     expect(client.closes).toStrictEqual([
       { code: CLOSE_CODES.POLICY_VIOLATION, reason: 'rate limit exceeded' },
     ]);
+    expect(h.controller.connectionCount).toBe(1);
+    client.connection.transportClosed(CLOSE_CODES.POLICY_VIOLATION, true);
     expect(h.controller.connectionCount).toBe(0);
   });
 
   it('allows paced traffic under the rate limit', () => {
     const h = harness({ rateLimit: { burst: 2, perSecond: 1 } });
-    const client = h.connect();
+    const { host } = h.roomPair();
     for (let index = 0; index < 20; index += 1) {
-      client.send('ROOM_LEAVE');
       h.clock.advance(1000);
+      host.send('RTC_CONFIG_REQUEST');
     }
-    expect(client.closes).toStrictEqual([]);
-    expect(client.received).toHaveLength(20);
+    expect(host.closes).toStrictEqual([]);
+    expect(host.received.slice(2)).toHaveLength(20);
   });
 
   it('turns an internal failure into a fixed SERVER_ERROR without logging its details', () => {
@@ -433,19 +517,18 @@ describe('abuse bounds', () => {
     expect(host.closes[0]?.code).toBe(CLOSE_CODES.GOING_AWAY);
     expect(guest.closes[0]?.code).toBe(CLOSE_CODES.GOING_AWAY);
     expect(h.store.roomCount).toBe(0);
+    expect(h.controller.connectionCount).toBe(2);
+    host.connection.transportClosed(CLOSE_CODES.GOING_AWAY);
+    guest.connection.transportClosed(CLOSE_CODES.GOING_AWAY);
     expect(h.controller.connectionCount).toBe(0);
   });
 
   it('refuses connections after shutdown', () => {
     const h = harness();
     h.controller.shutdown();
-    const late = h.connect();
-    expect(late.closes).toStrictEqual([
-      { code: CLOSE_CODES.GOING_AWAY, reason: 'server shutting down' },
-    ]);
-    expect(late.connection.state).toBe('CLOSED');
-    late.send('ROOM_CREATE');
-    expect(late.received).toStrictEqual([]);
+    expect(
+      h.controller.reserveUpgrade({ send: () => undefined, close: () => undefined }, h.clock.now),
+    ).toBeUndefined();
     expect(h.store.roomCount).toBe(0);
     expect(h.controller.connectionCount).toBe(0);
   });

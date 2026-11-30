@@ -1,5 +1,12 @@
 import { LocalSyncPanel } from '../local-sync/LocalSyncPanel.tsx';
-import { useEffect, useRef, useState, useSyncExternalStore, type SubmitEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type SubmitEvent,
+} from 'react';
 import { ConnectionDiagnosticsView } from './ConnectionDiagnosticsView.tsx';
 import { createBrowserRoomController } from './browserRoomController.ts';
 import type {
@@ -19,6 +26,7 @@ const CONNECTION_TEXT: Readonly<Record<PeerConnectionView, string>> = {
   negotiating: 'Setting up',
   connecting: 'Connecting',
   connected: 'Connected',
+  interrupted: 'Interrupted',
   recovering: 'Recovering',
   failed: 'Failed',
 };
@@ -42,12 +50,25 @@ export function RoomPanel({ controller: provided }: RoomPanelProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   // Leaving releases the room, its connections, and its credentials.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const suspend = () => {
       controller.shutdown();
-    },
-    [controller],
-  );
+    };
+    const resume = () => {
+      controller.resumeFromSuspension();
+    };
+    window.addEventListener('pagehide', suspend);
+    window.addEventListener('pageshow', resume);
+    document.addEventListener('visibilitychange', resume);
+    document.addEventListener('resume', resume);
+    return () => {
+      window.removeEventListener('pagehide', suspend);
+      window.removeEventListener('pageshow', resume);
+      document.removeEventListener('visibilitychange', resume);
+      document.removeEventListener('resume', resume);
+      controller.shutdown();
+    };
+  }, [controller]);
 
   // When the control that had focus disappears with the view it belonged to,
   // keep keyboard users in the room panel rather than at the top of the page.
@@ -137,7 +158,12 @@ function RoomBody({ state, onCreate, onJoin, onLeave }: RoomBodyProps) {
       return (
         <div className="room-session">
           {state.role === 'host' ? (
-            <InviteDetails roomId={state.roomId} inviteSecret={state.inviteSecret} />
+            <InviteDetails
+              key={`${state.roomId}/${state.signaling}/${state.peer?.participantId ?? ''}/${state.peer?.signaling ?? ''}`}
+              roomId={state.roomId}
+              inviteSecret={state.inviteSecret}
+              enabled={state.signaling === 'connected' && state.peer?.signaling !== 'reconnecting'}
+            />
           ) : null}
           <dl className="room-facts">
             <div>
@@ -196,12 +222,31 @@ interface RoomEntryProps {
 function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
   const [roomId, setRoomId] = useState('');
   const [inviteSecret, setInviteSecret] = useState('');
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    const reset = () => {
+      setRoomId('');
+      setInviteSecret('');
+      setRevealed(false);
+    };
+    const hide = () => {
+      if (document.hidden) setRevealed(false);
+    };
+    window.addEventListener('pagehide', reset);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('pagehide', reset);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, []);
 
   function handleJoin(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const secret = inviteSecret;
     // The secret is not kept in the form once it has been submitted.
     setInviteSecret('');
+    setRevealed(false);
     onJoin(roomId, secret);
   }
 
@@ -242,6 +287,7 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
           </p>
           <input
             id="room-join-secret"
+            type={revealed ? 'text' : 'password'}
             className="room-input"
             value={inviteSecret}
             onChange={(event) => {
@@ -254,6 +300,16 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
             spellCheck={false}
             required
           />
+          <button
+            type="button"
+            className="button button-secondary"
+            aria-pressed={revealed}
+            onClick={() => {
+              setRevealed((value) => !value);
+            }}
+          >
+            Show entered secret
+          </button>
         </div>
         <div className="room-actions">
           <button type="submit" className="button">
@@ -268,6 +324,7 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
 interface InviteDetailsProps {
   roomId: string;
   inviteSecret: string;
+  enabled: boolean;
 }
 
 /**
@@ -275,24 +332,44 @@ interface InviteDetailsProps {
  * be copied without revealing it. Nothing here writes it anywhere but the
  * clipboard, and only when asked.
  */
-function InviteDetails({ roomId, inviteSecret }: InviteDetailsProps) {
+function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
   const [revealed, setRevealed] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
+  const copyGeneration = useRef(0);
+  const copying = useRef(false);
 
-  function copy(value: string, what: string) {
+  useLayoutEffect(() => {
+    const hide = () => {
+      if (!document.hidden) return;
+      copyGeneration.current += 1;
+      setCopyStatus('');
+      setRevealed(false);
+    };
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      copyGeneration.current += 1;
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, []);
+
+  async function copy(value: string, what: string) {
+    if (!enabled || document.hidden || copying.current) return;
     const clipboard = navigator.clipboard as Clipboard | undefined;
-    if (clipboard === undefined) {
-      setCopyStatus(`Could not copy the ${what}. Select it and copy it manually.`);
-      return;
+    const generation = ++copyGeneration.current;
+    copying.current = true;
+    let status = 'Could not copy the invite. Reveal it to copy it manually.';
+    try {
+      if (clipboard !== undefined) {
+        await clipboard.writeText(value);
+        status = `Copied the ${what}.`;
+      }
+    } catch {
+      // The fixed fallback keeps clipboard content and exceptions private.
+    } finally {
+      copying.current = false;
     }
-    clipboard.writeText(value).then(
-      () => {
-        setCopyStatus(`Copied the ${what}.`);
-      },
-      () => {
-        setCopyStatus(`Could not copy the ${what}. Select it and copy it manually.`);
-      },
-    );
+    if (copyGeneration.current === generation && document.visibilityState === 'visible')
+      setCopyStatus(status);
   }
 
   return (
@@ -309,9 +386,10 @@ function InviteDetails({ roomId, inviteSecret }: InviteDetailsProps) {
             <code className="room-value">{roomId}</code>
             <button
               type="button"
+              disabled={!enabled}
               className="button button-secondary"
               onClick={() => {
-                copy(roomId, 'room ID');
+                void copy(roomId, 'room ID');
               }}
             >
               Copy room ID
@@ -335,6 +413,7 @@ function InviteDetails({ roomId, inviteSecret }: InviteDetailsProps) {
             </code>
             <button
               type="button"
+              disabled={!enabled}
               className="button button-secondary"
               aria-pressed={revealed}
               onClick={() => {
@@ -345,9 +424,10 @@ function InviteDetails({ roomId, inviteSecret }: InviteDetailsProps) {
             </button>
             <button
               type="button"
+              disabled={!enabled}
               className="button button-secondary"
               onClick={() => {
-                copy(inviteSecret, 'invite secret');
+                void copy(inviteSecret, 'invite secret');
               }}
             >
               Copy invite secret

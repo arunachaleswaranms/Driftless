@@ -137,7 +137,7 @@ async function hostInRoom(harness: Harness = setup()) {
       resumeSecret: HOST_RESUME,
       participantId: HOST_ID,
       role: 'host',
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -164,7 +164,7 @@ async function guestInRoom(harness: Harness = setup()) {
       participantId: GUEST_ID,
       role: 'guest',
       peer: { participantId: HOST_ID, role: 'host' },
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -248,7 +248,7 @@ describe('service ICE configuration', () => {
         resumeSecret: HOST_RESUME,
         participantId: HOST_ID,
         role: 'host',
-        expiresAt: 1,
+        expiresAt: 3_600_000,
       },
     });
     expect(harness.socket().sent.map((m) => m.type)).toStrictEqual([
@@ -279,7 +279,7 @@ describe('service ICE configuration', () => {
         roomId: ROOM_ID,
         participantId: HOST_ID,
         role: 'host',
-        expiresAt: 1,
+        expiresAt: 3_600_000,
         peer: null,
         activeNegotiationId: null,
         negotiationCount: 0,
@@ -309,7 +309,7 @@ describe('service ICE configuration', () => {
       ],
     });
     expect(harness.socket().sentOfType('RTC_CONFIG_REQUEST')).toHaveLength(1);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(2);
   });
 
   it('host: a configuration that arrived before the guest is used at once', async () => {
@@ -358,7 +358,7 @@ describe('service ICE configuration', () => {
     deliverConfig(harness);
     await flush();
     expect(harness.connections).toHaveLength(1);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('treats a configuration with no lifetime, or too long a lifetime, as unavailable', async () => {
@@ -434,7 +434,7 @@ describe('service ICE configuration', () => {
   it('drops a pending start and its timer when signaling is lost', async () => {
     const harness = await hostInRoom();
     await guestJoins(harness);
-    expect(harness.timers.pendingCount).toBe(1);
+    expect(harness.timers.pendingCount).toBe(2);
     harness.controller.shutdown();
     expect(harness.timers.pendingCount).toBe(0);
     expect(harness.connections).toHaveLength(0);
@@ -496,7 +496,7 @@ describe('forced relay (qualification builds only)', () => {
     expect(harness.connections).toHaveLength(0);
     expect(harness.socket().sentOfType('RTC_OFFER')).toHaveLength(0);
     expect(inRoom(harness.controller.getState()).peer?.connection).toBe('failed');
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('is refused as configuration unless it is all or relay', () => {

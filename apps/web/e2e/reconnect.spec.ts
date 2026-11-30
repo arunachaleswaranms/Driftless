@@ -439,7 +439,7 @@ test('a host that leaves while reconnecting closes the room and invalidates the 
 
   await host.context.setOffline(false);
   await expectStatus(host, LEFT);
-  await expectStatus(guest, 'The host closed the room. You are not in a room.');
+  await expectStatus(guest, 'The host left. This room is closed. You are not in a room.');
   // The guest is not promoted.
   await expect(room(guest.page).getByRole('button', { name: 'Create room' })).toBeVisible();
   expectTerminalLeave(host);
@@ -449,7 +449,7 @@ test('a host that leaves while reconnecting closes the room and invalidates the 
   const late = await openPeer(browser, baseURL, pageProblems);
   await join(late, roomId, inviteSecret);
   await expect(room(late.page).getByRole('alert')).toHaveText(
-    'That room is not available. Check the room ID and invite secret, or ask the host for a new invite.',
+    'Could not join this room. Check the invite or ask the host for a current one.',
   );
   expect(acceptOfflineErrors(pageProblems)).toBeGreaterThan(0);
 });

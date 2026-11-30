@@ -2,9 +2,9 @@
 
 ## Status
 
-This document describes how a Driftless Phase 2 deployment is expected to be built and secured. It is configuration guidance, not a record of a deployment: whether any deployment existed, and what it was, is recorded only in a qualification record such as [PHASE2_QUALIFICATION.md](PHASE2_QUALIFICATION.md). Host names below use the reserved `example.org` and `example` domains; they are placeholders, not Driftless hosts.
+This document describes the Phase 4A signaling deployment contract. Public deployment and source provenance are verified separately. The [Phase 2 qualification](PHASE2_QUALIFICATION.md) records the historical setup. Host names here are reserved examples.
 
-Nothing here changes the Phase 2A–2C security controls. Plain `ws://` remains a loopback development exception only.
+Public signaling uses the trusted Unix ingress boundary. Plain browser WebSockets are limited to direct-loopback development.
 
 ## Topology
 
@@ -12,15 +12,15 @@ Nothing here changes the Phase 2A–2C security controls. Plain `ws://` remains 
                  HTTPS / WSS (TCP 443)
 browser ───────────────────────────────▶ TLS reverse proxy ──▶ static files (apps/web/dist)
                                             │
-                                            ├─ /v1/signaling ─▶ signaling service, 127.0.0.1:8787 (WebSocket)
-                                            └─ /healthz ──────▶ signaling service, 127.0.0.1:8787
+                                            ├─ /v1/signaling ─▶ signaling service over isolated Unix socket (WebSocket)
+                                            └─ /healthz ──────▶ signaling service over isolated Unix socket
 
 browser ── STUN / TURN (UDP 3478, TCP 3478, TLS 5349, relay UDP range) ──▶ TURN server (coturn)
 browser ◀──────────────── WebRTC data channel, direct or via TURN ─────────────────▶ browser
 ```
 
 - The web client and the signaling service share one origin. The browser derives `wss://<its host>/v1/signaling` from its own `https` origin, and the build's Content Security Policy (`default-src 'self'`) admits exactly that socket. No other origin is contacted, except the STUN and TURN servers the ICE configuration names, which WebRTC reaches outside the CSP.
-- The signaling service binds to loopback and is reached only through the proxy. It never receives media.
+- The production signaling service listens only on its isolated filesystem socket. It never receives media.
 - The TURN server is a separate process, possibly on another host, sharing only the TURN secret with the signaling service.
 
 ## Build
@@ -45,8 +45,11 @@ Run `node services/signaling/dist/main.js` (or `npm run start -w @driftless/sign
 
 ```sh
 NODE_ENV=production
-SIGNALING_HOST=127.0.0.1
-SIGNALING_PORT=8787
+SIGNALING_INGRESS_MODE=trusted-unix-proxy
+SIGNALING_SOCKET_PATH=/run/driftless/signaling.sock
+SIGNALING_SERVICE_UID=20401
+SIGNALING_PROXY_UID=20402
+SIGNALING_SOCKET_GID=20401
 SIGNALING_ALLOWED_ORIGINS=https://driftless.example.org
 SIGNALING_STUN_URLS=stun:turn.example.org:3478
 SIGNALING_TURN_URLS=turn:turn.example.org:3478?transport=udp,turns:turn.example.org:5349?transport=tcp
@@ -69,7 +72,9 @@ The proxy terminates TLS with a publicly trusted certificate, serves the static 
 - redirect `http` to `https` and never serve the application or signaling over plain HTTP or `ws://`;
 - not rewrite the path or add a query string (the service refuses any query on the upgrade).
 
-The service does not read `X-Forwarded-For`, `X-Forwarded-Proto`, or any other forwarded header, and makes no IP-based decision, so no proxy header needs to be trusted. Connection counts and rate limits apply per WebSocket connection.
+The edge must accept the original browser TCP connection. Construct a fresh upgrade request and remove `Forwarded`, all `X-Forwarded-*` fields, `X-Real-IP`, vendor IP fields, and every inbound `Driftless-Client-Address`. Preserve the browser Origin and set one `Driftless-Client-Address` from the accepted TCP peer literal. Direct development listeners ignore these fields entirely under AC-4A-001.
+
+Use distinct service and proxy UIDs. The service-owned runtime directory must be mode `0710` and traversable by the dedicated group. The service verifies the directory chain and gives its socket mode `0660`. Verify actual ACLs, restricted group membership and readiness before admitting traffic. The edge needs its own pending limit of 128, 8 KiB header bound and five-second absolute pre-upgrade age from TCP acceptance. Demonstrate both accepted and refused ingress from controlled sources. The historical quick-tunnel topology cannot establish this trust boundary. See [ADR-0008](adr/0008-trusted-signaling-ingress.md).
 
 The proxy should add these response headers to the static files (the build's meta-tag CSP cannot express `frame-ancestors`):
 
@@ -83,40 +88,7 @@ Permissions-Policy: camera=(), microphone=(), geolocation=()
 
 `sw.js` should be served with `Cache-Control: no-cache` so service-worker updates are noticed. Access logs never contain room credentials: no credential is ever placed in a URL.
 
-Example Caddy site (Caddy obtains the certificate itself, upgrades WebSockets, and forwards `Origin` unchanged):
-
-```text
-driftless.example.org {
-	@signaling path /v1/signaling /healthz
-	handle @signaling {
-		reverse_proxy 127.0.0.1:8787
-	}
-	handle {
-		root * /srv/driftless/web
-		file_server
-		header Strict-Transport-Security "max-age=31536000"
-		header Content-Security-Policy "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-		header X-Content-Type-Options nosniff
-		header Referrer-Policy no-referrer
-		header Permissions-Policy "camera=(), microphone=(), geolocation=()"
-	}
-	@sw path /sw.js
-	header @sw Cache-Control no-cache
-}
-```
-
-Equivalent nginx location for the signaling path:
-
-```text
-location = /v1/signaling {
-    proxy_pass http://127.0.0.1:8787;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_set_header Host $host;
-    proxy_read_timeout 120s;
-}
-```
+Keep the reviewed edge configuration and verified source provenance in the deployment record. A TCP upstream configuration does not satisfy trusted Unix ingress.
 
 ## TURN server (coturn)
 
@@ -154,7 +126,7 @@ denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 
 - Set `external-ip` if the server sits behind NAT.
 - `user-quota` limits concurrent allocations per username. Driftless usernames carry one stable pseudonym per room membership, so the quota applies per participant. The mechanism cannot scope a credential to one room; see the ADR's consequences.
-- Firewall: open TCP 443 (proxy), UDP and TCP 3478, TCP 5349, and the relay UDP range; never expose the signaling port.
+- Firewall: open TCP 443 (proxy), UDP and TCP 3478, TCP 5349, and the relay UDP range; keep signaling reachable only on the isolated Unix socket.
 - Generate the secret with a cryptographic generator, for example `openssl rand -base64 48`, and install it in both places through the host's secret store or files readable only by the service users. Rotation means installing a new secret in both and restarting them; outstanding credentials stop working.
 - coturn logs TURN usernames: an expiry and a pseudonymous label, never the participant ID or credential. Keep its logs short-lived.
 - STUN can be served by the same coturn (`stun:turn.example.org:3478`) so that no third-party STUN service is a dependency.

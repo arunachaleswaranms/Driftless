@@ -167,7 +167,7 @@ test('refuses a wrong invite secret without revealing the room or creating a pee
   await join(guest, roomId, wrong);
   const alert = room(guest.page).getByRole('alert');
   await expect(alert).toHaveText(
-    'That room is not available. Check the room ID and invite secret, or ask the host for a new invite.',
+    'Could not join this room. Check the invite or ask the host for a current one.',
   );
   await expect(status(guest.page)).toHaveText('Not in a room.');
   // The same answer as for a room that does not exist.
@@ -177,7 +177,7 @@ test('refuses a wrong invite secret without revealing the room or creating a pee
     inviteSecret,
   );
   await expect(alert).toHaveText(
-    'That room is not available. Check the room ID and invite secret, or ask the host for a new invite.',
+    'Could not join this room. Check the invite or ask the host for a current one.',
   );
   // The secret field is cleared after each attempt.
   await expect(room(guest.page).getByLabel('Invite secret')).toHaveValue('');
@@ -189,9 +189,7 @@ test('refuses a wrong invite secret without revealing the room or creating a pee
   // Malformed details are refused before any request is made.
   const socketsBefore = guest.sockets.length;
   await join(guest, 'not-a-room', 'not-a-secret');
-  await expect(alert).toHaveText(
-    'Enter the room ID and invite secret exactly as the host shared them.',
-  );
+  await expect(alert).toHaveText('Check the room ID and invite secret format.');
   expect(guest.sockets).toHaveLength(socketsBefore);
 });
 
@@ -209,7 +207,7 @@ test('refuses a third participant and keeps the existing pair connected', async 
 
   await join(third, roomId, inviteSecret);
   await expect(room(third.page).getByRole('alert')).toHaveText(
-    'That room already has two participants.',
+    'Could not join this room. Check the invite or ask the host for a current one.',
   );
   expect((await rtcState(third.page)).peerConnections).toEqual([]);
 
@@ -284,7 +282,9 @@ test('closes the room for the guest when the host leaves and invalidates the inv
 
   await room(host.page).getByRole('button', { name: 'Leave room' }).click();
   await expect(status(host.page)).toHaveText('You left the room. You are not in a room.');
-  await expect(status(guest.page)).toHaveText('The host closed the room. You are not in a room.');
+  await expect(status(guest.page)).toHaveText(
+    'The host left. This room is closed. You are not in a room.',
+  );
   // The guest is not promoted: it is out of the room, with its peer closed.
   await expect(room(guest.page).getByRole('button', { name: 'Create room' })).toBeVisible();
   for (const peer of [host, guest]) {
@@ -296,7 +296,7 @@ test('closes the room for the guest when the host leaves and invalidates the inv
   const late = await openPeer(browser, baseURL, pageProblems);
   await join(late, roomId, inviteSecret);
   await expect(room(late.page).getByRole('alert')).toHaveText(
-    'That room is not available. Check the room ID and invite secret, or ask the host for a new invite.',
+    'Could not join this room. Check the invite or ask the host for a current one.',
   );
   expect((await rtcState(late.page)).peerConnections).toEqual([]);
 });
@@ -337,6 +337,27 @@ test('copies the invite on request and keeps the reveal control accessible', asy
   expect(await host.page.evaluate(() => navigator.clipboard.readText())).toBe(
     await inviteValue(host.page, 'Room ID').textContent(),
   );
+});
+
+test('clears the revealed invite on pagehide and returns from pageshow without membership', async ({
+  browser,
+  baseURL,
+  pageProblems,
+}) => {
+  const host = await openPeer(browser, baseURL, pageProblems);
+  const { inviteSecret } = await createRoom(host);
+  await invite(host.page).getByRole('button', { name: 'Show invite secret' }).click();
+  await expect(inviteValue(host.page, 'Invite secret')).toHaveText(inviteSecret);
+  await host.page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await expect(room(host.page).getByRole('button', { name: 'Create room' })).toBeVisible();
+  expect(await room(host.page).textContent()).not.toContain(inviteSecret);
+  await host.page.reload();
+  await expect(room(host.page).getByRole('button', { name: 'Create room' })).toBeVisible();
+  expect(await storageSnapshot(host.page)).toEqual(EMPTY_STORAGE);
+  expect(await room(host.page).textContent()).not.toContain(inviteSecret);
 });
 
 for (const viewport of [

@@ -1,4 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test';
+import { WEB_ORIGIN, withSignaling } from './signalingFixture.ts';
 
 /**
  * Records every console error or warning, uncaught exception, and request to
@@ -26,7 +27,13 @@ export function watchPage(page: Page, baseURL: string | undefined, problems: str
 // Every test fails if the page logs a console error or warning, throws an
 // uncaught exception, or requests anything from another origin. Tests that
 // open further pages watch them with `watchPage` into the same list.
-export const test = base.extend<{ pageProblems: string[] }>({
+export const test = base.extend<{ pageProblems: string[]; privateSignaling: true }>({
+  privateSignaling: [
+    async ({ baseURL }, use) => {
+      await withSignaling(baseURL ?? WEB_ORIGIN, () => use(true));
+    },
+    { auto: true },
+  ],
   pageProblems: [
     async ({ page, baseURL }, use) => {
       const problems: string[] = [];

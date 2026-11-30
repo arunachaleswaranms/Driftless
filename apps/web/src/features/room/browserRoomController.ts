@@ -25,6 +25,7 @@ export function createBrowserRoomController(): RoomController {
     // where Web Crypto is available.
     proveResume: createResumeProver(crypto.subtle),
     clock: () => Date.now(),
+    monotonicClock: () => performance.now(),
     timers: browserTimers,
   });
 }

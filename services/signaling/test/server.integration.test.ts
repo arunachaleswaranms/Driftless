@@ -1,6 +1,8 @@
 import { request } from 'node:http';
+import { createConnection } from 'node:net';
 import type { Duplex } from 'node:stream';
 import {
+  MAX_ICE_CANDIDATE_BYTES,
   MAX_ICE_CANDIDATES_PER_NEGOTIATION,
   MAX_SDP_BYTES,
   MAX_SIGNALING_MESSAGE_BYTES,
@@ -11,12 +13,13 @@ import {
   type SessionId,
 } from '@driftless/protocol';
 import { WebSocket } from 'ws';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMemoryLogger, type LogEvent } from '../src/logger.js';
 import { RtcConfigIssuer } from '../src/rtcConfig.js';
 import {
   createSignalingServer,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
+  MAX_OUTPUT_BUFFER_BYTES,
   SIGNALING_PATH,
   type SignalingServer,
   type SignalingServerOptions,
@@ -50,7 +53,9 @@ interface Running {
 const running: Running[] = [];
 const clients: TestClient[] = [];
 
-async function startServer(overrides: Partial<SignalingServerOptions> = {}): Promise<Running> {
+async function startServer(
+  overrides: Partial<Omit<SignalingServerOptions, 'unix'>> = {},
+): Promise<Running> {
   const logger = createMemoryLogger();
   const clock = new FakeClock(Date.now());
   const scheduler = new ManualScheduler();
@@ -67,7 +72,9 @@ async function startServer(overrides: Partial<SignalingServerOptions> = {}): Pro
     scheduler,
     ...overrides,
   });
-  const { port } = await server.start();
+  const address = await server.start();
+  if (!('port' in address)) throw new Error('Expected the test TCP listener.');
+  const { port } = address;
   const instance = { server, port, logs: logger.events, clock, scheduler };
   running.push(instance);
   return instance;
@@ -187,21 +194,34 @@ function refusedUpgrade(port: number, path: string, origin?: string): Promise<nu
   });
 }
 
-/** Sends a hand-built upgrade request and returns the response status. */
-function rawUpgradeStatus(port: number, path: string, origin: string): Promise<number> {
+/** Sends a private upgrade request and returns the response status. */
+function rawUpgradeStatus(
+  port: number,
+  path: string,
+  origin: string,
+  extra: readonly string[] = [],
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const req = request({
       host: HOST,
       port,
       path,
       agent: false,
-      headers: {
-        Connection: 'Upgrade',
-        Upgrade: 'websocket',
-        Origin: origin,
-        'Sec-WebSocket-Version': '13',
-        'Sec-WebSocket-Key': Buffer.from('0123456789abcdef').toString('base64'),
-      },
+      headers: [
+        'Host',
+        'localhost',
+        'Connection',
+        'Upgrade',
+        'Upgrade',
+        'websocket',
+        'Origin',
+        origin,
+        'Sec-WebSocket-Version',
+        '13',
+        'Sec-WebSocket-Key',
+        Buffer.from('0123456789abcdef').toString('base64'),
+        ...extra,
+      ],
     });
     req.on('response', (res) => {
       res.resume();
@@ -345,6 +365,71 @@ describe('HTTP endpoints', () => {
 });
 
 describe('WebSocket upgrade policy', () => {
+  it('AC-4A-001 ignores forwarding fields and keeps one direct source budget', async () => {
+    const { port, server, logs, clock } = await startServer();
+    const fields = [
+      [],
+      ['Driftless-Client-Address', '192.0.2.1'],
+      ['Driftless-Client-Address', '2001:db8::1'],
+      ['Driftless-Client-Address', 'INVALID-IP-PRIVATE-SENTINEL'],
+      ['Driftless-Client-Address', ''],
+      ['Driftless-Client-Address', '192.0.2.5', 'Driftless-Client-Address', '192.0.2.6'],
+      ['Driftless-Client-Address', '192.0.2.7', 'dRiFtLeSs-ClIeNt-AdDrEsS', '192.0.2.8'],
+      ['Driftless-Client-Address', '192.0.2.10, 192.0.2.11'],
+      ['X-Forwarded-For', '192.0.2.12', 'Forwarded', 'for=192.0.2.13', 'X-Real-IP', '192.0.2.14'],
+    ];
+    for (const headers of fields) {
+      expect(await rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN, headers)).toBe(101);
+    }
+    for (let index = fields.length; index < 16; index += 1) {
+      expect(
+        await rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN, [
+          'Driftless-Client-Address',
+          `198.51.100.${String(index)}`,
+        ]),
+      ).toBe(101);
+    }
+    expect(
+      await rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN, [
+        'Driftless-Client-Address',
+        '203.0.113.101',
+      ]),
+    ).toBe(503);
+    expect(
+      await rawUpgradeStatus(port, SIGNALING_PATH, 'http://untrusted.example', fields[1]),
+    ).toBe(403);
+    clock.advance(249);
+    expect(await rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN)).toBe(503);
+    clock.advance(1);
+    expect(await rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN, fields[3])).toBe(101);
+    expect(server.sourceKeyCount).toBe(1);
+    expect(JSON.stringify(logs)).not.toMatch(
+      /192\.0\.2\.|198\.51\.100\.|203\.0\.113\.|PRIVATE-SENTINEL/i,
+    );
+  });
+
+  it('keeps refusal for oversized headers and malformed framing before source allocation', async () => {
+    const { port, server } = await startServer();
+    await expect(
+      rawUpgradeStatus(port, SIGNALING_PATH, ORIGIN, [
+        'Driftless-Client-Address',
+        'z'.repeat(8192),
+      ]),
+    ).rejects.toMatchObject({ code: 'ECONNRESET' });
+    const malformed = createConnection({ host: HOST, port });
+    malformed.on('error', () => undefined);
+    await new Promise<void>((resolve) => {
+      malformed.once('close', () => {
+        resolve();
+      });
+      malformed.once('connect', () => {
+        malformed.write('GET /v1/signaling HTTP/1.1\r\nBad Header\r\n\r\n');
+      });
+    });
+    expect(server.connectionCount).toBe(0);
+    expect(server.sourceKeyCount).toBe(0);
+  });
+
   it('accepts an allowed origin', async () => {
     const { port } = await startServer();
     const client = await TestClient.open(port, ORIGIN);
@@ -391,7 +476,226 @@ describe('WebSocket upgrade policy', () => {
   });
 });
 
+describe('private transport budgets', () => {
+  it('limits the native output backlog of a paused WebSocket and preserves an unrelated room', async () => {
+    const instance = await startServer({ roomTtlMs: 3_600_000 });
+    const { host, guest } = await roomPair(instance);
+    const unrelated = await roomPair(instance);
+    const descriptor = Object.getOwnPropertyDescriptor(WebSocket.prototype, 'bufferedAmount');
+    const actualBuffer =
+      descriptor === undefined
+        ? undefined
+        : (Reflect.get(descriptor, 'get') as ((this: WebSocket) => number) | undefined);
+    if (actualBuffer === undefined) throw new Error('Expected native WebSocket buffering.');
+    let largest = 0;
+    const spy = vi.spyOn(WebSocket.prototype, 'bufferedAmount', 'get').mockImplementation(function (
+      this: WebSocket,
+    ) {
+      const amount = actualBuffer.call(this);
+      largest = Math.max(largest, amount);
+      return amount;
+    });
+    const lost = () =>
+      host.messages.some(
+        (message) =>
+          message.type === 'ROOM_PARTICIPANT_CONNECTION' &&
+          message.payload.signaling === 'RECONNECTING',
+      );
+    const sdp = 'V'.repeat(MAX_SDP_BYTES);
+    const candidate = {
+      candidate: 'c'.repeat(MAX_ICE_CANDIDATE_BYTES),
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+      usernameFragment: null,
+    };
+    let previous: string | undefined;
+    guest.socket.pause();
+    try {
+      for (let i = 0; i < 128 && !lost(); i += 1) {
+        const id = String(i).padStart(24, 'N');
+        host.send(previous === undefined ? 'RTC_OFFER' : 'RTC_RECOVER', {
+          negotiationId: id,
+          sdp,
+          ...(previous === undefined ? {} : { previousNegotiationId: previous }),
+        });
+        for (let j = 0; j < MAX_ICE_CANDIDATES_PER_NEGOTIATION; j += 1) {
+          host.send('ICE_CANDIDATE', { negotiationId: id, candidate });
+        }
+        host.send('ICE_COMPLETE', { negotiationId: id });
+        await until(
+          () =>
+            lost() ||
+            instance.logs.filter(
+              (event) =>
+                event.event === 'negotiation_relayed' &&
+                (event.step === 'offer' || event.step === 'recover'),
+            ).length ===
+              i + 1,
+          'paused receiver negotiation was handled',
+        );
+        if (lost()) break;
+        guest.send('RTC_ANSWER', { negotiationId: id, sdp: 'v=0' });
+        guest.send('RTC_ESTABLISHED', { negotiationId: id });
+        const answer = await host.next();
+        if (lost()) break;
+        expectType(answer, 'RTC_ANSWER');
+        host.send('RTC_ESTABLISHED', { negotiationId: id });
+        await host.expect('RTC_ESTABLISHED_ACK');
+        previous = id;
+        instance.clock.advance(5000);
+      }
+      expect(lost()).toBe(true);
+      expect(largest).toBeGreaterThan(0);
+      expect(largest).toBeLessThanOrEqual(MAX_OUTPUT_BUFFER_BYTES);
+      expect(instance.server.roomCount).toBe(2);
+      unrelated.host.send('RTC_CONFIG_REQUEST');
+      await unrelated.host.expect('RTC_CONFIG');
+      expect(unrelated.guest.socket.readyState).toBe(WebSocket.OPEN);
+      process.stdout.write(`Private slow consumer native buffered bytes: ${String(largest)}\n`);
+    } finally {
+      spy.mockRestore();
+      guest.socket.resume();
+    }
+  });
+
+  it('holds total charges through both terminal closures at 256 upgraded transports', async () => {
+    const instance = await startServer({ roomTtlMs: 3_600_000 });
+    const { clock, port, server, scheduler } = instance;
+    const start = process.memoryUsage();
+    const rooms = [];
+    for (let index = 0; index < 96; index += 1) {
+      rooms.push(await roomPair(instance));
+      clock.advance(10_000);
+    }
+    for (let index = 0; index < 64; index += 1) {
+      if (index >= 16) clock.advance(250);
+      await TestClient.open(port);
+    }
+    expect(server.connectionCount).toBe(256);
+    expect(server.roomCount).toBe(96);
+    expect(server.transportCounts).toStrictEqual({
+      unbound: 64,
+      bound: 192,
+      'closing-reserved': 0,
+      'closing-terminal': 0,
+    });
+    const first = rooms[0];
+    if (first === undefined) throw new Error('Expected a room.');
+    first.host.send('ROOM_LEAVE');
+    await first.host.expect('ROOM_LEFT');
+    await first.guest.expect('ROOM_CLOSED');
+    expect(server.connectionCount).toBe(256);
+    expect(server.transportCounts).toStrictEqual({
+      unbound: 64,
+      bound: 190,
+      'closing-reserved': 0,
+      'closing-terminal': 2,
+    });
+    const atCapacity = process.memoryUsage();
+    expect(await refusedUpgrade(port, SIGNALING_PATH, ORIGIN)).toBe(503);
+    first.host.send('ROOM_CREATE');
+    first.guest.send('ROOM_CREATE');
+    scheduler.tick(SWEEP_MS);
+    await Promise.all([first.host.closed, first.guest.closed]);
+    await until(() => server.connectionCount === 254, 'completed terminal closures');
+    expect(server.roomCount).toBe(95);
+    expect(server.sourceKeyCount).toBe(1);
+    expect(first.host.messages.filter((message) => message.type === 'ROOM_CREATED')).toHaveLength(
+      1,
+    );
+    expect(first.guest.messages.some((message) => message.type === 'ROOM_CREATED')).toBe(false);
+    await server.stop();
+    expect(server.connectionCount).toBe(0);
+    expect(server.roomCount).toBe(0);
+    expect(server.pendingConnectionCount).toBe(0);
+    expect(server.sourceKeyCount).toBe(0);
+    const end = process.memoryUsage();
+    process.stdout.write(
+      `Private 256-transport snapshot ${JSON.stringify({
+        start: { heap: start.heapUsed, rss: start.rss },
+        atCapacity: { heap: atCapacity.heapUsed, rss: atCapacity.rss },
+        end: { heap: end.heapUsed, rss: end.rss },
+        pending: server.pendingConnectionCount,
+        timers: scheduler.tasks.size,
+      })}\n`,
+    );
+  });
+
+  it('caps incomplete HTTP sockets and expires them at five seconds of acceptance age', async () => {
+    const { server, port, scheduler, clock } = await startServer();
+    const held = Array.from({ length: 129 }, () => {
+      const socket = createConnection({ host: HOST, port });
+      socket.on('error', () => undefined);
+      socket.on('connect', () => socket.write('GET /healthz HTTP/1.1\r\nHost:'));
+      return socket;
+    });
+    try {
+      await until(() => server.pendingConnectionCount === 128, 'pending cap');
+      clock.advance(4999);
+      scheduler.tick(SWEEP_MS);
+      expect(server.pendingConnectionCount).toBe(128);
+      clock.advance(1);
+      scheduler.tick(SWEEP_MS);
+      await until(() => server.pendingConnectionCount === 0, 'pending expiry');
+      expect(server.connectionCount).toBe(0);
+      expect(server.sourceKeyCount).toBe(0);
+    } finally {
+      for (const socket of held) socket.destroy();
+    }
+  });
+
+  it('retains an expired native reservation until the closing peer is actually terminated', async () => {
+    const { server, port, scheduler, clock } = await startServer();
+    const peer = await silentWebSocket(port);
+    try {
+      await until(() => server.transportCounts.unbound === 1, 'quiet upgraded client');
+      clock.advance(15_000);
+      scheduler.tick(SWEEP_MS);
+      expect(server.transportCounts['closing-reserved']).toBe(1);
+      clock.advance(1000);
+      scheduler.tick(SWEEP_MS);
+      expect(server.connectionCount).toBe(1);
+      clock.advance(1000);
+      scheduler.tick(SWEEP_MS);
+      expect(server.connectionCount).toBe(1);
+      clock.advance(1000);
+      scheduler.tick(SWEEP_MS);
+      await until(() => server.connectionCount === 0, 'observed force termination');
+      expect(server.transportCounts['closing-reserved']).toBe(0);
+    } finally {
+      peer.destroy();
+    }
+  });
+});
+
 describe('room flows', () => {
+  it('serializes two valid contenders for the last slot and hides occupancy from a wrong bearer', async () => {
+    const { port, server } = await startServer();
+    const host = await TestClient.open(port);
+    host.send('ROOM_CREATE');
+    const { roomId, inviteSecret } = (await host.expect('ROOM_CREATED')).payload;
+    const [first, second, outsider] = await Promise.all(
+      Array.from({ length: 3 }, () => TestClient.open(port)),
+    );
+    if (first === undefined || second === undefined || outsider === undefined)
+      throw new Error('Expected three private contenders.');
+    first.send('ROOM_JOIN', { roomId, inviteSecret });
+    second.send('ROOM_JOIN', { roomId, inviteSecret });
+    const replies = await Promise.all([first.next(), second.next()]);
+    expect(replies.filter((reply) => reply.type === 'ROOM_JOINED')).toHaveLength(1);
+    expect(
+      replies.filter((reply) => reply.type === 'ERROR').map((reply) => reply.payload.code),
+    ).toStrictEqual(['ROOM_FULL']);
+    await host.expect('ROOM_PARTICIPANT_JOINED');
+    outsider.send('ROOM_JOIN', { roomId, inviteSecret: flipped(inviteSecret) });
+    await outsider.expectError('ROOM_UNAVAILABLE', true);
+    expect(server.roomCount).toBe(1);
+    expect(host.messages.map((message) => message.type)).toStrictEqual([
+      'ROOM_CREATED',
+      'ROOM_PARTICIPANT_JOINED',
+    ]);
+  });
+
   it('creates a room and joins a guest with sanitized events on both sides', async () => {
     const instance = await startServer();
     const { created, joined, notice } = await roomPair(instance);
@@ -826,6 +1130,72 @@ describe('session resume over real sockets', () => {
     client.send('SESSION_RESUME_PROVE', { challenge, proof });
     return { client, challenge, proof, reply: await client.next() };
   }
+
+  it('admits the approved quiet shared-source trace without live takeover', async () => {
+    const instance = await startServer();
+    const { host, guest, created, joined } = await roomPair(instance);
+    const other = await TestClient.open(instance.port);
+    other.send('ROOM_CREATE');
+    await other.expect('ROOM_CREATED');
+    const times = [0, 250, 750, 1750, 3750];
+    let previous = 0;
+    for (const time of times) {
+      instance.clock.advance(time - previous);
+      previous = time;
+      if (time === 3750) {
+        host.socket.terminate();
+        guest.socket.terminate();
+        await until(() => instance.server.transportCounts.bound === 1, 'authoritative old unbind');
+      }
+      const attempts = await Promise.all([
+        resume(
+          instance,
+          created.payload.sessionId,
+          created.payload.participantId,
+          created.payload.resumeSecret,
+        ),
+        resume(
+          instance,
+          joined.payload.sessionId,
+          joined.payload.participantId,
+          joined.payload.resumeSecret,
+        ),
+      ]);
+      for (const attempt of attempts) {
+        if (time < 3750) {
+          expect(expectType(attempt.reply, 'ERROR').payload.code).toBe('SESSION_UNAVAILABLE');
+          attempt.client.socket.close(1000);
+        } else {
+          expectType(attempt.reply, 'SESSION_RESUMED');
+        }
+      }
+      expect(instance.server.sourceKeyCount).toBe(1);
+      expect(other.socket.readyState).toBe(WebSocket.OPEN);
+    }
+    expect(instance.server.transportCounts.bound).toBe(3);
+    expect(instance.server.roomCount).toBe(2);
+  });
+
+  it('refuses old invite and proof material across a fresh service start', async () => {
+    const oldService = await startServer();
+    const { created } = await roomPair(oldService);
+    await oldService.server.stop();
+    const restarted = await startServer();
+    const { reply } = await resume(
+      restarted,
+      created.payload.sessionId,
+      created.payload.participantId,
+      created.payload.resumeSecret,
+    );
+    expect(expectType(reply, 'ERROR').payload.code).toBe('SESSION_UNAVAILABLE');
+    const guest = await TestClient.open(restarted.port);
+    guest.send('ROOM_JOIN', {
+      roomId: created.payload.roomId,
+      inviteSecret: created.payload.inviteSecret,
+    });
+    await guest.expectError('ROOM_UNAVAILABLE', true);
+    expect(restarted.server.roomCount).toBe(0);
+  });
 
   it('resumes an unexpectedly disconnected guest as the same participant', async () => {
     const instance = await startServer();

@@ -22,30 +22,32 @@ The service logs one JSON object per line to stdout and stops cleanly on `SIGINT
 
 Configuration comes from environment variables only; no `.env` file is read, and tests need none. Invalid values stop the service with a message naming the variable. They are never replaced by defaults.
 
-| Variable                                | Default                                      | Rule                                                                                                                                                     |
-| --------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                              | unset (development)                          | `production` selects production mode.                                                                                                                    |
-| `SIGNALING_HOST`                        | `127.0.0.1`                                  | An IP address literal or `localhost`. Loopback by default, so the service is not exposed to the LAN unless explicitly configured, for example `0.0.0.0`. |
-| `SIGNALING_PORT`                        | `8787`                                       | Integer 0–65535; 0 selects a free port.                                                                                                                  |
-| `SIGNALING_ALLOWED_ORIGINS`             | development: see below; production: required | Comma-separated exact origins (`scheme://host[:port]`), at most 16. No wildcard, no `null`, no path. Production requires `https` origins.                |
-| `SIGNALING_ROOM_TTL_SECONDS`            | `3600`                                       | Integer 60–86400. Room lifetime from creation.                                                                                                           |
-| `SIGNALING_RECONNECT_GRACE_SECONDS`     | `30`                                         | Integer 5–120. How long a member whose connection was lost keeps its membership.                                                                         |
-| `SIGNALING_HEARTBEAT_SECONDS`           | `5`                                          | Integer 5–60. Interval of WebSocket protocol pings; a connection that misses one is treated as lost, within two intervals.                               |
-| `SIGNALING_STUN_URLS`                   | unset (none)                                 | Comma-separated `stun:`/`stuns:` URLs, at most 4, given to every admitted member.                                                                        |
-| `SIGNALING_TURN_URLS`                   | unset (no TURN)                              | Comma-separated `turn:`/`turns:` URLs, at most 4 (`?transport=udp` or `tcp` allowed). Requires exactly one of the two secret settings below.             |
-| `SIGNALING_TURN_SECRET_FILE`            | unset                                        | Path of a file holding the TURN server's shared secret (coturn `static-auth-secret`); one trailing newline is ignored. Preferred.                        |
-| `SIGNALING_TURN_SECRET`                 | unset                                        | The shared secret itself, for platforms that inject secrets only as variables. 32–512 printable ASCII characters without spaces.                         |
-| `SIGNALING_TURN_CREDENTIAL_TTL_SECONDS` | `3600`                                       | Integer 60–86400. Lifetime of an issued ICE configuration and its TURN credential; never beyond the room's expiry.                                       |
+| Variable                                | Default                                      | Rule                                                                                                                                         |
+| --------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`                              | unset (development)                          | `production` selects production mode.                                                                                                        |
+| `SIGNALING_HOST`                        | `127.0.0.1`                                  | Development only. Accepts literal `127.0.0.1` or `::1`.                                                                                      |
+| `SIGNALING_PORT`                        | `8787`                                       | Direct-loopback only. Integer 0–65535, with 0 for a free port.                                                                               |
+| `SIGNALING_ALLOWED_ORIGINS`             | development: see below; production: required | Comma-separated exact origins (`scheme://host[:port]`), at most 16. No wildcard, no `null`, no path. Production requires `https` origins.    |
+| `SIGNALING_ROOM_TTL_SECONDS`            | `3600`                                       | Integer 60–86400. Room lifetime from creation.                                                                                               |
+| `SIGNALING_RECONNECT_GRACE_SECONDS`     | `30`                                         | Integer 5–120. How long a member whose connection was lost keeps its membership.                                                             |
+| `SIGNALING_HEARTBEAT_SECONDS`           | `5`                                          | Integer 5–60. Interval of WebSocket protocol pings; a connection that misses one is treated as lost, within two intervals.                   |
+| `SIGNALING_STUN_URLS`                   | unset (none)                                 | Comma-separated `stun:`/`stuns:` URLs, at most 4, given to every admitted member.                                                            |
+| `SIGNALING_TURN_URLS`                   | unset (no TURN)                              | Comma-separated `turn:`/`turns:` URLs, at most 4 (`?transport=udp` or `tcp` allowed). Requires exactly one of the two secret settings below. |
+| `SIGNALING_TURN_SECRET_FILE`            | unset                                        | Path of a file holding the TURN server's shared secret (coturn `static-auth-secret`); one trailing newline is ignored. Preferred.            |
+| `SIGNALING_TURN_SECRET`                 | unset                                        | The shared secret itself, for platforms that inject secrets only as variables. 32–512 printable ASCII characters without spaces.             |
+| `SIGNALING_TURN_CREDENTIAL_TTL_SECONDS` | `3600`                                       | Integer 60–86400. Lifetime of an issued ICE configuration and its TURN credential; never beyond the room's expiry.                           |
 
 The development origin default is the web client's Vite servers on loopback: `http://localhost:5173`, `http://127.0.0.1:5173`, `http://localhost:4173`, and `http://127.0.0.1:4173`. Production has no default and never accepts `*`.
 
-The web client connects to `/v1/signaling` on its own origin. Its development and preview servers forward that path to this service (default `http://127.0.0.1:8787`), passing the browser's `Origin` through unchanged, so this origin policy still applies. A deployment must route the path the same way behind TLS.
+The web client connects to `/v1/signaling` on its own origin. Its development and preview servers forward that path to this service (default `http://127.0.0.1:8787`), passing the browser's `Origin` through unchanged, so this origin policy still applies. A production edge forwards the same path over the isolated Unix socket.
 
 The one-hour room lifetime, the 30-second reconnect grace period, the 5-second ping interval (15 seconds before Phase 3 recovery hardening), and the one-hour credential lifetime are provisional engineering defaults, not product decisions. The five-second ping interval was used for the [accepted USB cellular recovery run](../../docs/PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29). A secret setting without `SIGNALING_TURN_URLS`, both secret settings at once, TURN URLs without a secret, an unreadable secret file, and a weak or malformed secret all stop the service with a message that never contains the secret.
 
-## Production boundary: HTTPS and WSS
+## Ingress modes
 
-The service speaks plain HTTP and `ws://`. **Plain `ws://` is a development-only exception.** A deployment must terminate TLS in front of the service (a reverse proxy or platform load balancer) so that clients use HTTPS and WSS only. No certificate handling is built in. The expected proxy behavior — WebSocket upgrade, `Origin` forwarded unchanged, no trusted forwarded headers — is in [docs/DEPLOYMENT.md](../../docs/DEPLOYMENT.md); the service reads no `X-Forwarded-*` header and makes no IP-based decision.
+`SIGNALING_INGRESS_MODE` defaults to `direct-loopback` for development. `SIGNALING_HOST` accepts the literal loopback binds `127.0.0.1` and `::1`. The service uses the transport peer and ignores forwarding and client-source headers. Production refuses this mode.
+
+`trusted-unix-proxy` requires an explicit mode, the absolute non-symlink `SIGNALING_SOCKET_PATH`, exact HTTPS origins, `SIGNALING_SERVICE_UID`, a distinct `SIGNALING_PROXY_UID`, and the dedicated `SIGNALING_SOCKET_GID`. `SIGNALING_HOST` and `SIGNALING_PORT` are incompatible with this mode. The origin requires exactly one valid `Driftless-Client-Address` over the Unix socket. On Linux, startup requires an existing system GNU `ls` that reports ACL markers. On macOS, startup checks native ACL entries with `/bin/ls`. The TLS edge and the operator's isolation and readiness checks are part of the [deployment contract](../../docs/DEPLOYMENT.md#reverse-proxy-and-tls).
 
 ## Endpoints
 
@@ -146,7 +148,7 @@ any --socket closed, or closed by the server--> CLOSED (terminal)
 
 `ws` counts the payload in bytes and the shared parser counts the decoded text in UTF-8 bytes against the same constant, so the two limits agree. The 32 KiB message bound fits a 16 KiB session description after JSON escaping; data-channel-only Chromium negotiation in the browser tests produced descriptions of about 715 bytes. The rate limit was raised from Phase 2A's burst 20, 5 per second so that one whole trickled negotiation (create or join, the description, 32 candidates, completion) fits in a burst; it still closes a flooding connection. These are provisional implementation and security bounds, not benchmark-derived limits. `perMessageDeflate` is disabled.
 
-Client `sequence` numbers must strictly increase on each connection; a duplicate or lower value is an invalid message. Sequence orders messages; it authorizes nothing. `sentAt` is diagnostic only. Server messages carry their own per-connection sequence starting at 0.
+Client `sequence` numbers must strictly increase on each connection; a duplicate or lower value is an invalid message. Sequence orders messages. Client `sentAt` is diagnostic only. Server messages use a per-connection sequence starting at 0 and a service timestamp. The browser uses `expiresAt - sentAt` from authenticated membership responses to derive its request-anchored lease.
 
 ## Logging
 
@@ -156,7 +158,7 @@ Never logged: invite secrets, resume secrets and keys, resume challenges and pro
 
 ## Tests
 
-`npm test` runs 222 Vitest tests:
+`npm test` runs the signaling Vitest suite. Run it with private loopback access for transport integration and resource tests:
 
 - `roomStore.test.ts` (52) — room creation, credential format and entropy (including session IDs and resume secrets), joins, enumeration-safe failures, the participant limit, leave, host non-transfer, expiry with an explicit clock, retained-state bounds, negotiation legality, routing, candidate bounds, and cleanup; and stable membership: holding a lost participant, resume by proof with the same identity and role, one indistinguishable refusal for every unusable resume, one binding, exactly-at-deadline guest and host timeouts, both participants lost at once, room expiry over grace, terminal leave, the room cap, recovery offers and requests, the consecutive negotiation bound, establishment reports (one-sided, duplicate, stale, unanswered, and out-of-room), 100 established recoveries with a bounded ID ring, refusal towards reconnecting members, and zero retained state after many cycles;
 - `controller.test.ts` (45) — the connection state machine, sequencing, notifications, violation, rate, and binary bounds, internal-error sanitization, secret and identifier leakage, and the negotiation relay: both directions, every role, order, and stale-ID refusal, replacement guests, room closure, overlong and malformed SDP and candidates, the candidate limit, relay size, flooding, and the absence of SDP, candidate, and negotiation ID text from logs and errors;

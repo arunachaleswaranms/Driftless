@@ -1,4 +1,5 @@
 import { loadConfig } from './config.js';
+import { createServiceClock } from './clock.js';
 import { createJsonLogger } from './logger.js';
 import { RtcConfigIssuer } from './rtcConfig.js';
 import { createSignalingServer } from './server.js';
@@ -9,8 +10,9 @@ if (!result.ok) {
   process.exit(1);
 }
 const { config } = result;
+const clock = createServiceClock();
 
-if (config.mode === 'development') {
+if (config.unix === undefined) {
   process.stderr.write(
     'driftless-signaling: development mode. Plain ws:// is a development-only exception; ' +
       'production requires HTTPS and WSS through TLS termination in front of this service.\n',
@@ -18,14 +20,14 @@ if (config.mode === 'development') {
 }
 
 const server = createSignalingServer({
-  host: config.host,
-  port: config.port,
+  ...(config.unix === undefined ? { host: config.host, port: config.port } : { unix: config.unix }),
   allowedOrigins: config.allowedOrigins,
   roomTtlMs: config.roomTtlMs,
   reconnectGraceMs: config.reconnectGraceMs,
   heartbeatIntervalMs: config.heartbeatIntervalMs,
   rtcConfig: new RtcConfigIssuer(config.rtc),
-  logger: createJsonLogger(),
+  clock,
+  logger: createJsonLogger(process.stdout, clock),
 });
 
 let stopping = false;

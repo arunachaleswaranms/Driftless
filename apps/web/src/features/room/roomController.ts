@@ -48,6 +48,7 @@ import {
   type Timers,
 } from './reconnectSchedule.ts';
 import type { ProveResume } from './resumeProof.ts';
+import { RoomDeadline, type TimeSample } from './roomDeadline.ts';
 import {
   RTC_CONFIG_REFRESH_MARGIN_MS,
   RTC_CONFIG_WAIT_MS,
@@ -72,7 +73,7 @@ export type SignalingView = 'connected' | 'reconnecting';
  * set up or awaited; `failed` means recovery stopped at its bound.
  */
 export type PeerConnectionView =
-  'negotiating' | 'connecting' | 'connected' | 'recovering' | 'failed';
+  'negotiating' | 'connecting' | 'connected' | 'interrupted' | 'recovering' | 'failed';
 
 export interface PeerView {
   readonly participantId: ParticipantId;
@@ -101,6 +102,7 @@ export type RoomNotice =
   | 'signaling_lost'
   | 'session_unrecoverable'
   | 'connect_failed'
+  | 'opening_cancelled'
   | 'protocol_error'
   | 'room_unavailable'
   | 'room_full'
@@ -166,6 +168,7 @@ export interface RoomControllerOptions {
   readonly createNegotiationId: () => NegotiationId;
   readonly proveResume: ProveResume;
   readonly clock: () => number;
+  readonly monotonicClock?: () => number;
   /** One-shot timers for the reconnect schedule; the browser's by default. */
   readonly timers?: Timers;
 }
@@ -200,6 +203,26 @@ interface Reconnect {
   next: number;
   /** The pending delay or attempt timeout. */
   cancelTimer: Cancel | undefined;
+  attempt:
+    | {
+        readonly deadline: RoomDeadline;
+        proofStarted: boolean;
+        anchor: TimeSample | undefined;
+      }
+    | undefined;
+}
+
+const OPEN_LEAVE_MS = 5000;
+const LEAVE_BUDGET_MS = 30_000;
+const ROOM_MAX_LEASE_MS = 86_400_000;
+const PEER_SETUP_MS = 12_000;
+const GUEST_OFFER_MS = 7000;
+
+interface PeerSetup {
+  readonly deadline: RoomDeadline;
+  offerUntil: RoomDeadline | undefined;
+  rtcUntil: RoomDeadline | undefined;
+  cancel: Cancel | undefined;
 }
 
 const IDLE: RoomState = { phase: 'idle', notice: null };
@@ -252,13 +275,31 @@ const LEFT_NOTICES: Readonly<Record<ParticipantLeftReason, HostRoomNotice>> = {
  * room, guest, negotiation, or connection never changes the current session.
  */
 export class RoomController {
-  readonly localSync = new LocalSyncController();
+  readonly localSync = new LocalSyncController(
+    undefined,
+    undefined,
+    () => this.#state.phase === 'in-room' && this.#checkDeadlines(),
+  );
   readonly #options: RoomControllerOptions;
   readonly #timers: Timers;
   readonly #listeners = new Set<() => void>();
   /** Separate, so room-state subscribers are notified only of room-state changes. */
   readonly #diagnosticsListeners = new Set<() => void>();
   #state: RoomState = IDLE;
+  #opening:
+    | {
+        readonly deadline: RoomDeadline;
+        readonly target: RoomId | undefined;
+        anchor: TimeSample | undefined;
+      }
+    | undefined;
+  #leaveDeadline: RoomDeadline | undefined;
+  #cancelOpeningOrLeave: Cancel | undefined;
+  #lease: RoomDeadline | undefined;
+  #cancelLease: Cancel | undefined;
+  #setup: PeerSetup | undefined;
+  #offerExhausted = false;
+  #unsentHostAttempts = 0;
   #signaling: SignalingClient | undefined;
   /** Whether `#signaling` carries the membership, rather than resuming it. */
   #signalingReady = false;
@@ -306,8 +347,7 @@ export class RoomController {
   /** The connection with an unanswered RTC_CONFIG_REQUEST, if any. */
   #rtcConfigOutstanding: SignalingClient | undefined;
   /** Peer connection starts waiting for the service's ICE configuration. */
-  #rtcConfigWaiters: (() => void)[] = [];
-  #cancelRtcConfigWait: Cancel | undefined;
+  #rtcConfigWaiter: (() => void) | undefined;
   /** What each peer session's configuration offered, for diagnostics. */
   readonly #peerTurn = new WeakMap<PeerSession, TurnAvailability>();
 
@@ -325,6 +365,163 @@ export class RoomController {
   }
 
   getState = (): RoomState => this.#state;
+
+  /** Revalidates leases and deadlines when execution returns from suspension. */
+  resumeFromSuspension(): void {
+    if (this.#checkDeadlines()) this.#checkSetup(this.#time());
+  }
+
+  #time(): TimeSample {
+    const wall = this.#options.clock();
+    return { monotonic: this.#options.monotonicClock?.() ?? wall, wall };
+  }
+
+  #checkDeadlines(): boolean {
+    const now = this.#time();
+    if (this.#lease !== undefined && this.#lease.remaining(now) <= 0) {
+      this.#endRoom(this.#state.phase === 'leaving' ? 'left' : 'room_expired');
+      return false;
+    }
+    if (this.#opening !== undefined && this.#opening.deadline.remaining(now) <= 0) {
+      this.#endRoom('connect_failed');
+      return false;
+    }
+    if (this.#leaveDeadline !== undefined && this.#leaveDeadline.remaining(now) <= 0) {
+      this.#endRoom('left');
+      return false;
+    }
+    const attempt = this.#reconnect?.attempt;
+    if (attempt !== undefined && attempt.deadline.remaining(now) <= 0) {
+      this.#attemptFailed();
+      return false;
+    }
+    return true;
+  }
+
+  #beginSetup(role: 'host' | 'guest'): void {
+    if (this.#setup !== undefined) return;
+    const now = this.#time();
+    this.#setup = {
+      deadline: new RoomDeadline(now, PEER_SETUP_MS),
+      offerUntil: role === 'guest' ? new RoomDeadline(now, GUEST_OFFER_MS) : undefined,
+      rtcUntil: undefined,
+      cancel: undefined,
+    };
+    this.#armSetup();
+  }
+
+  #armSetup(): void {
+    const setup = this.#setup;
+    if (setup === undefined) return;
+    const now = this.#time();
+    const remaining = Math.min(
+      setup.deadline.remaining(now),
+      setup.offerUntil?.remaining(now) ?? Infinity,
+      setup.rtcUntil?.remaining(now) ?? Infinity,
+    );
+    setup.cancel?.();
+    setup.cancel = this.#timers.schedule(Math.max(0, remaining), () => {
+      if (this.#setup === setup && this.#checkDeadlines() && this.#checkSetup(this.#time()))
+        this.#armSetup();
+    });
+  }
+
+  #clearSetup(): void {
+    const setup = this.#setup;
+    this.#setup = undefined;
+    this.#rtcConfigWaiter = undefined;
+    setup?.cancel?.();
+  }
+
+  #checkSetup(now: TimeSample): boolean {
+    const setup = this.#setup;
+    if (setup === undefined) return true;
+    if (setup.offerUntil !== undefined && setup.offerUntil.remaining(now) <= 0) {
+      this.#offerExhausted = true;
+      this.#clearSetup();
+      this.#setPeerExhausted();
+      return false;
+    }
+    if (setup.deadline.remaining(now) <= 0) {
+      this.#clearSetup();
+      if (this.#peer !== undefined) this.#peer.setupExpired();
+      else this.#renegotiate();
+      return false;
+    }
+    if (setup.rtcUntil !== undefined && setup.rtcUntil.remaining(now) <= 0) {
+      this.#flushRtcConfigWaiter();
+    }
+    return true;
+  }
+
+  #setPeerExhausted(): void {
+    this.#clearSetup();
+    const state = this.#state;
+    if (state.phase !== 'in-room' || state.peer === null) return;
+    this.#setRecovery({ ...this.#recovery, exhausted: true });
+    this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'failed' } });
+  }
+
+  #acceptOpening(
+    message: Extract<ServerMessage, { type: 'ROOM_CREATED' | 'ROOM_JOINED' }>,
+  ): boolean {
+    const opening = this.#opening;
+    if (
+      opening === undefined ||
+      (message.type === 'ROOM_JOINED' && opening.target !== message.payload.roomId) ||
+      !this.#acceptLease(opening.anchor, message)
+    ) {
+      this.#endRoom('connect_failed');
+      return false;
+    }
+    this.#clearActionDeadline();
+    return true;
+  }
+
+  #acceptLease(
+    anchor: TimeSample | undefined,
+    message: Extract<ServerMessage, { type: 'ROOM_CREATED' | 'ROOM_JOINED' | 'SESSION_RESUMED' }>,
+  ): boolean {
+    const duration = message.payload.expiresAt - message.sentAt;
+    if (
+      anchor === undefined ||
+      !Number.isSafeInteger(duration) ||
+      duration <= 0 ||
+      duration > ROOM_MAX_LEASE_MS
+    )
+      return false;
+    const now = this.#time();
+    const next = new RoomDeadline(anchor, duration);
+    if (next.remaining(now) <= 0) return false;
+    if (this.#lease === undefined) this.#lease = next;
+    else this.#lease.clip(next);
+    const lease = this.#lease;
+    const remaining = lease.remaining(now);
+    if (remaining <= 0) return false;
+    this.#cancelLease?.();
+    this.#cancelLease = this.#timers.schedule(Math.ceil(remaining), () => {
+      if (this.#lease === lease) this.#checkDeadlines();
+    });
+    return true;
+  }
+
+  #armLeave(): void {
+    const deadline = this.#leaveDeadline;
+    if (deadline === undefined || !this.#checkDeadlines()) return;
+    this.#cancelOpeningOrLeave = this.#timers.schedule(
+      Math.ceil(deadline.remaining(this.#time())),
+      () => {
+        if (this.#leaveDeadline === deadline) this.#checkDeadlines();
+      },
+    );
+  }
+
+  #clearActionDeadline(): void {
+    this.#opening = undefined;
+    this.#leaveDeadline = undefined;
+    this.#cancelOpeningOrLeave?.();
+    this.#cancelOpeningOrLeave = undefined;
+  }
 
   /** The current peer connection's diagnostics; see `ConnectionDiagnostics`. */
   getDiagnostics = (): ConnectionDiagnostics => this.#diagnostics;
@@ -382,21 +579,37 @@ export class RoomController {
   /** Creates a room; this participant becomes its host. */
   createRoom(): void {
     if (this.#state.phase !== 'idle' || !this.#configured()) return;
-    this.#setState({ phase: 'opening', intent: 'create' });
-    void this.#request({ type: 'ROOM_CREATE', payload: {} });
+    this.#open({ type: 'ROOM_CREATE', payload: {} });
   }
 
   /** Joins a room as its guest. Malformed details are refused without any request. */
   joinRoom(roomId: string, inviteSecret: string): void {
     if (this.#state.phase !== 'idle' || !this.#configured()) return;
+    if (roomId.length > 128 || inviteSecret.length > 128) {
+      this.#setState({ phase: 'idle', notice: 'invalid_join_details' });
+      return;
+    }
     const id = roomId.trim();
     const secret = inviteSecret.trim();
     if (!isRoomId(id) || !isInviteSecret(secret)) {
       this.#setState({ phase: 'idle', notice: 'invalid_join_details' });
       return;
     }
-    this.#setState({ phase: 'opening', intent: 'join' });
-    void this.#request({ type: 'ROOM_JOIN', payload: { roomId: id, inviteSecret: secret } });
+    this.#open({ type: 'ROOM_JOIN', payload: { roomId: id, inviteSecret: secret } });
+  }
+
+  #open(body: Extract<ClientBody, { type: 'ROOM_CREATE' | 'ROOM_JOIN' }>): void {
+    const opening = {
+      deadline: new RoomDeadline(this.#time(), OPEN_LEAVE_MS),
+      target: body.type === 'ROOM_JOIN' ? body.payload.roomId : undefined,
+      anchor: undefined,
+    };
+    this.#opening = opening;
+    this.#cancelOpeningOrLeave = this.#timers.schedule(OPEN_LEAVE_MS, () => {
+      if (this.#opening === opening) this.#checkDeadlines();
+    });
+    this.#setState({ phase: 'opening', intent: body.type === 'ROOM_JOIN' ? 'join' : 'create' });
+    if (this.#opening === opening) void this.#request(body);
   }
 
   /**
@@ -406,12 +619,12 @@ export class RoomController {
    * period does.
    */
   leaveRoom(): void {
+    if (!this.#checkDeadlines()) return;
     const { phase } = this.#state;
     if (phase === 'opening') {
       // The request may already have been accepted; closing the connection
       // ends any membership it created.
-      this.#closeSignaling();
-      this.#setState(IDLE);
+      this.#endRoom('opening_cancelled');
       return;
     }
     if (phase !== 'in-room') return;
@@ -419,16 +632,12 @@ export class RoomController {
       this.#beginTerminalLeave();
       return;
     }
-    // The leave goes out before the peer teardown, so the service's notice
-    // to the peer has a head start on the closing data channel.
-    const sent = this.#signaling?.send({ type: 'ROOM_LEAVE', payload: {} }) === true;
+    this.#leaveDeadline = new RoomDeadline(this.#time(), OPEN_LEAVE_MS);
     this.#closePeer();
-    this.#forgetMembership();
     this.#setState({ phase: 'leaving' });
-    if (!sent) {
-      this.#closeSignaling();
-      this.#setState({ phase: 'idle', notice: 'left' });
-    }
+    const sent = this.#signaling?.send({ type: 'ROOM_LEAVE', payload: {} }) === true;
+    if (!sent) this.#endRoom('left');
+    else this.#armLeave();
   }
 
   /**
@@ -450,6 +659,7 @@ export class RoomController {
     this.#closePeer();
     this.#resetNegotiation();
     reconnect.purpose = 'leave';
+    this.#leaveDeadline = new RoomDeadline(this.#time(), LEAVE_BUDGET_MS);
     reconnect.delays = LEAVE_RETRY_DELAYS_MS;
     this.#setState({ phase: 'leaving' });
     if (this.#signaling === undefined) {
@@ -462,10 +672,12 @@ export class RoomController {
       // An attempt is in flight; it continues as the first leave attempt.
       reconnect.next = 1;
     }
+    this.#armLeave();
   }
 
   /** Releases every resource and timer and returns to idle. The controller stays usable. */
   shutdown(): void {
+    this.#clearActionDeadline();
     this.localSync.shutdown();
     this.#closePeer();
     this.#cancelReconnect();
@@ -505,6 +717,7 @@ export class RoomController {
 
   /** Opens signaling if needed, then sends a create or join request. */
   async #request(body: ClientBody): Promise<void> {
+    const opening = this.#opening;
     let client = this.#signaling;
     if (client === undefined) {
       client = this.#newSignalingClient();
@@ -517,21 +730,40 @@ export class RoomController {
       await client.open();
     } catch {
       if (this.#signaling === client) {
-        this.#signaling = undefined;
-        if (this.#state.phase === 'opening')
-          this.#setState({ phase: 'idle', notice: 'connect_failed' });
+        if (this.#opening === opening) this.#endRoom('connect_failed');
       }
       return;
     }
     // The user may have abandoned the request while the connection opened.
-    if (this.#signaling !== client || this.#state.phase !== 'opening') return;
+    if (
+      this.#signaling !== client ||
+      opening === undefined ||
+      this.#opening !== opening ||
+      !this.#checkDeadlines()
+    )
+      return;
+    opening.anchor = this.#time();
     if (!client.send(body)) {
-      this.#closeSignaling();
-      this.#setState({ phase: 'idle', notice: 'connect_failed' });
+      this.#endRoom('connect_failed');
     }
   }
 
   #receive(message: ServerMessage): void {
+    if (!this.#checkDeadlines()) return;
+    const setupEligible = this.#checkSetup(this.#time());
+    if (
+      !setupEligible &&
+      [
+        'RTC_CONFIG',
+        'RTC_OFFER',
+        'RTC_RECOVER',
+        'RTC_RECOVERY_REQUEST',
+        'RTC_ANSWER',
+        'ICE_CANDIDATE',
+        'ICE_COMPLETE',
+      ].includes(message.type)
+    )
+      return;
     // A connection that is resuming the membership has not been told
     // anything about the room yet, and acts on nothing else.
     if (!this.#signalingReady) {
@@ -542,6 +774,7 @@ export class RoomController {
     switch (message.type) {
       case 'ROOM_CREATED':
         if (state.phase === 'opening' && state.intent === 'create') {
+          if (!this.#acceptOpening(message)) return;
           const { roomId, sessionId, inviteSecret, resumeSecret, participantId } = message.payload;
           this.#beginMembership({ role: 'host', roomId, sessionId, participantId, resumeSecret });
           this.#setState({
@@ -559,6 +792,7 @@ export class RoomController {
         return;
       case 'ROOM_JOINED':
         if (state.phase === 'opening' && state.intent === 'join') {
+          if (!this.#acceptOpening(message)) return;
           const { roomId, sessionId, resumeSecret, participantId, peer } = message.payload;
           this.#beginMembership({ role: 'guest', roomId, sessionId, participantId, resumeSecret });
           // The guest waits for the host's offer; no connection exists yet.
@@ -577,6 +811,7 @@ export class RoomController {
             notice: null,
           });
           this.#requestRtcConfig();
+          this.#renegotiate();
         }
         return;
       case 'ROOM_PARTICIPANT_JOINED':
@@ -638,6 +873,7 @@ export class RoomController {
           state.phase === 'in-room' &&
           state.role === 'guest' &&
           this.#peer === undefined &&
+          !this.#offerExhausted &&
           this.#activeNegotiationId === null
         ) {
           this.#acceptHostOffer(message.payload.negotiationId, message.payload.sdp);
@@ -648,9 +884,10 @@ export class RoomController {
         if (
           state.phase === 'in-room' &&
           state.role === 'guest' &&
+          !this.#offerExhausted &&
           message.payload.previousNegotiationId === this.#activeNegotiationId
         ) {
-          this.#closePeer();
+          if (this.#peer !== undefined) this.#closePeer();
           this.#recovering = true;
           this.#acceptHostOffer(message.payload.negotiationId, message.payload.sdp);
         }
@@ -712,9 +949,18 @@ export class RoomController {
    * service closing the connection, and that ends the room.
    */
   #error(code: ErrorCode, recoverable: boolean): void {
-    const notice = errorNotice(code);
+    const notice =
+      this.#state.phase === 'opening' &&
+      this.#state.intent === 'join' &&
+      code !== 'RATE_LIMITED' &&
+      code !== 'UNSUPPORTED_PROTOCOL'
+        ? 'room_unavailable'
+        : errorNotice(code);
     if (!recoverable) this.#closingNotice = notice;
-    else if (this.#state.phase === 'opening') this.#setState({ phase: 'idle', notice });
+    else if (this.#state.phase === 'opening') {
+      this.#clearActionDeadline();
+      this.#setState({ phase: 'idle', notice });
+    }
     // A terminal leave sent nothing but ROOM_LEAVE on this connection, so a
     // refusal means the membership is already gone.
     else if (this.#reconnect?.purpose === 'leave') this.#endRoom('left');
@@ -723,10 +969,11 @@ export class RoomController {
   /** The service confirmed the leave, or closed the room first. */
   #leaveConfirmed(): void {
     if (this.#reconnect?.purpose === 'leave') this.#endRoom('left');
-    else this.#setState({ phase: 'idle', notice: 'left' });
+    else this.#endRoom('left', true);
   }
 
   #signalingClosed(reason: SignalingCloseReason): void {
+    if (!this.#checkDeadlines()) return;
     // An unanswered configuration request is lost with its connection.
     this.#dropRtcConfigWait();
     if (this.#reconnect?.purpose === 'leave') {
@@ -756,8 +1003,12 @@ export class RoomController {
     }
     const wasIdle = state.phase === 'idle';
     const notice =
-      reason === 'protocol_error' ? 'protocol_error' : (this.#closingNotice ?? 'signaling_lost');
+      reason === 'protocol_error'
+        ? 'protocol_error'
+        : (this.#closingNotice ??
+          (state.phase === 'opening' ? 'connect_failed' : 'signaling_lost'));
     this.#signaling = undefined;
+    this.#clearActionDeadline();
     this.#cancelReconnect();
     this.#closePeer();
     this.#forgetMembership();
@@ -782,6 +1033,7 @@ export class RoomController {
       delays: RECONNECT_DELAYS_MS,
       next: 0,
       cancelTimer: undefined,
+      attempt: undefined,
     };
     this.#scheduleAttempt();
   }
@@ -789,7 +1041,7 @@ export class RoomController {
   /** Schedules the next attempt, or ends the room once the schedule is spent. */
   #scheduleAttempt(): void {
     const reconnect = this.#reconnect;
-    if (reconnect === undefined) return;
+    if (reconnect === undefined || !this.#checkDeadlines()) return;
     const delay = reconnect.delays[reconnect.next];
     if (delay === undefined) {
       // A leave that could not reach the service is still a leave.
@@ -804,17 +1056,23 @@ export class RoomController {
 
   /** One attempt: a fresh connection, then BEGIN → CHALLENGE → PROVE → RESUMED. */
   #runAttempt(reconnect: Reconnect): void {
+    if (!this.#checkDeadlines()) return;
     const membership = this.#membership;
     const client = this.#newSignalingClient();
     if (membership === undefined || client === undefined) return;
     this.#signaling = client;
     this.#closingNotice = undefined;
+    reconnect.attempt = {
+      deadline: new RoomDeadline(this.#time(), RESUME_ATTEMPT_TIMEOUT_MS),
+      proofStarted: false,
+      anchor: undefined,
+    };
     reconnect.cancelTimer = this.#timers.schedule(RESUME_ATTEMPT_TIMEOUT_MS, () => {
       if (this.#signaling === client) this.#attemptFailed();
     });
     client.open().then(
       () => {
-        if (this.#signaling !== client) return;
+        if (this.#signaling !== client || !this.#checkDeadlines()) return;
         const sent = client.send({
           type: 'SESSION_RESUME_BEGIN',
           payload: { sessionId: membership.sessionId, participantId: membership.participantId },
@@ -833,6 +1091,7 @@ export class RoomController {
     if (reconnect === undefined) return;
     reconnect.cancelTimer?.();
     reconnect.cancelTimer = undefined;
+    reconnect.attempt = undefined;
     // Not a normal close: the service may have accepted the proof just now,
     // and must hold the membership rather than end it.
     this.#closeSignaling(ABANDONED_CLOSURE_CODE);
@@ -842,9 +1101,19 @@ export class RoomController {
   #receiveWhileResuming(message: ServerMessage): void {
     const membership = this.#membership;
     const client = this.#signaling;
-    if (membership === undefined || client === undefined || this.#reconnect === undefined) return;
+    const reconnect = this.#reconnect;
+    const attempt = reconnect?.attempt;
+    if (
+      membership === undefined ||
+      client === undefined ||
+      reconnect === undefined ||
+      attempt === undefined
+    )
+      return;
     switch (message.type) {
       case 'SESSION_RESUME_CHALLENGE': {
+        if (attempt.proofStarted) return;
+        attempt.proofStarted = true;
         const { challenge } = message.payload;
         void this.#options
           .proveResume(
@@ -854,7 +1123,8 @@ export class RoomController {
             challenge,
           )
           .then((proof) => {
-            if (this.#signaling !== client) return;
+            if (this.#signaling !== client || !this.#checkDeadlines()) return;
+            attempt.anchor = this.#time();
             const sent =
               proof !== undefined &&
               client.send({ type: 'SESSION_RESUME_PROVE', payload: { challenge, proof } });
@@ -863,13 +1133,23 @@ export class RoomController {
         return;
       }
       case 'SESSION_RESUMED':
-        if (this.#reconnect.purpose === 'leave') this.#resumedToLeave(membership, message.payload);
+        if (
+          message.payload.sessionId !== membership.sessionId ||
+          message.payload.participantId !== membership.participantId ||
+          message.payload.roomId !== membership.roomId ||
+          message.payload.role !== membership.role ||
+          !this.#acceptLease(attempt.anchor, message)
+        ) {
+          this.#endRoom(reconnect.purpose === 'leave' ? 'left' : 'session_unrecoverable');
+          return;
+        }
+        if (reconnect.purpose === 'leave') this.#resumedToLeave(membership, message.payload);
         else this.#resumed(membership, message.payload);
         return;
       case 'ERROR':
         // For a leave, an unavailable membership is already what the user
         // wants. Otherwise, or for any other refusal, this attempt is over.
-        if (this.#reconnect.purpose === 'leave' && message.payload.code === 'SESSION_UNAVAILABLE') {
+        if (reconnect.purpose === 'leave' && message.payload.code === 'SESSION_UNAVAILABLE') {
           this.#endRoom('left');
         } else {
           this.#attemptFailed();
@@ -891,7 +1171,9 @@ export class RoomController {
   #resumedToLeave(membership: Membership, snapshot: SessionResumedMessage['payload']): void {
     if (
       snapshot.sessionId !== membership.sessionId ||
-      snapshot.participantId !== membership.participantId
+      snapshot.participantId !== membership.participantId ||
+      snapshot.roomId !== membership.roomId ||
+      snapshot.role !== membership.role
     ) {
       this.#endRoom('left');
       return;
@@ -947,6 +1229,15 @@ export class RoomController {
   ): void {
     const previous = this.#state;
     if (previous.phase !== 'in-room') return;
+    if (
+      ownSignaling === undefined &&
+      peer !== null &&
+      previous.peer?.participantId === peer.participantId &&
+      previous.peer.signaling === (peer.signaling === 'CONNECTED' ? 'connected' : 'reconnecting') &&
+      (this.#activeNegotiationId === negotiation.activeNegotiationId ||
+        this.#offering?.previous === negotiation.activeNegotiationId)
+    )
+      return;
     // Applied in the same state change as the reconciliation.
     const state: InRoomState = { ...previous, signaling: ownSignaling ?? previous.signaling };
     this.#activeNegotiationId = negotiation.activeNegotiationId;
@@ -981,6 +1272,7 @@ export class RoomController {
         return;
       }
       this.#closePeer();
+      this.#unsentHostAttempts = 0;
       this.#recovering = false;
       this.#recoveryRequestedFor = undefined;
       current = {
@@ -1021,6 +1313,7 @@ export class RoomController {
    * offer or asks once for a recovery offer. Stops at the bound.
    */
   #renegotiate(): void {
+    if (!this.#checkDeadlines() || !this.#checkSetup(this.#time())) return;
     this.#cancelHostRecovery?.();
     this.#cancelHostRecovery = undefined;
     const state = this.#state;
@@ -1034,11 +1327,15 @@ export class RoomController {
       return;
     }
     // The service would refuse another negotiation without establishment.
-    if (this.#negotiationCount >= MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT) {
-      this.#setRecovery({ ...this.#recovery, exhausted: true });
-      this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'failed' } });
+    if (
+      this.#offerExhausted ||
+      this.#unsentHostAttempts >= MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT ||
+      this.#negotiationCount >= MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT
+    ) {
+      this.#setPeerExhausted();
       return;
     }
+    this.#beginSetup(state.role);
     const active = this.#activeNegotiationId;
     if (state.role === 'host') {
       this.#startHostNegotiation(active ?? undefined);
@@ -1070,8 +1367,6 @@ export class RoomController {
     const negotiationId = this.#options.createNegotiationId();
     const before = this.#activeNegotiationId;
     this.#activeNegotiationId = negotiationId;
-    // Counted even if the offer never leaves, so local failures stay bounded.
-    this.#negotiationCount += 1;
     const peer = this.#createPeer('host', negotiationId, state.peer.participantId, previous);
     this.#offering = { peer, previous: before };
     this.#setInRoom({
@@ -1087,6 +1382,11 @@ export class RoomController {
   #acceptHostOffer(negotiationId: NegotiationId, sdp: string): void {
     const state = this.#state;
     if (state.phase !== 'in-room' || state.role !== 'guest') return;
+    this.#beginSetup('guest');
+    if (this.#setup !== undefined) {
+      this.#setup.offerUntil = undefined;
+      this.#armSetup();
+    }
     this.#activeNegotiationId = negotiationId;
     // The service relayed this offer, so it is within the service's bound.
     this.#negotiationCount = Math.min(
@@ -1127,20 +1427,55 @@ export class RoomController {
       timers: this.#timers,
       // Signaling carries a session's messages only while it carries the
       // membership; nothing is queued for later.
-      signal: (body) =>
-        this.#peer === peer && this.#signalingReady && this.#signaling?.send(body) === true,
+      signal: (body) => {
+        if (
+          this.#peer !== peer ||
+          !this.#checkDeadlines() ||
+          !this.#signalingReady ||
+          this.#signaling?.send(body) !== true
+        )
+          return false;
+        if (body.type === 'RTC_OFFER' || body.type === 'RTC_RECOVER') {
+          this.#offering = undefined;
+          this.#unsentHostAttempts = 0;
+          this.#negotiationCount += 1;
+        }
+        return true;
+      },
+      mayAct: () => this.#peer === peer && this.#checkDeadlines() && this.#checkSetup(this.#time()),
+      time: () => this.#time(),
       onApplicationMessage: (body) => {
-        if (this.#peer === peer) this.localSync.receive(body);
+        if (this.#peer === peer && this.#checkDeadlines()) this.localSync.receive(body);
       },
       onStateChange: (peerState, failure, cause) => {
-        if (this.#peer === peer) this.#peerStateChanged(peerState, failure, cause);
+        if (this.#peer === peer && this.#checkDeadlines())
+          this.#peerStateChanged(peerState, failure, cause);
       },
       onDisconnectRecovered: () => {
-        if (this.#peer !== peer) return;
+        if (this.#peer !== peer || !this.#checkDeadlines()) return;
+        const state = this.#state;
+        if (
+          state.phase === 'in-room' &&
+          state.peer !== null &&
+          state.peer.connection === 'interrupted'
+        ) {
+          this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'connected' } });
+        }
         this.#setRecovery({
           ...this.#recovery,
           transientRecovered: this.#recovery.transientRecovered + 1,
         });
+      },
+      onDisconnectInterrupted: () => {
+        const state = this.#state;
+        if (
+          this.#peer === peer &&
+          this.#checkDeadlines() &&
+          state.phase === 'in-room' &&
+          state.peer?.connection === 'connected'
+        ) {
+          this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'interrupted' } });
+        }
       },
     });
     this.#peer = peer;
@@ -1192,12 +1527,12 @@ export class RoomController {
       start();
       return;
     }
-    this.#rtcConfigWaiters.push(start);
+    const setup = this.#setup;
+    if (setup === undefined) return;
+    this.#rtcConfigWaiter = start;
+    setup.rtcUntil = new RoomDeadline(this.#time(), RTC_CONFIG_WAIT_MS);
     this.#requestRtcConfig();
-    this.#cancelRtcConfigWait ??= this.#timers.schedule(RTC_CONFIG_WAIT_MS, () => {
-      this.#cancelRtcConfigWait = undefined;
-      this.#flushRtcConfigWaiters();
-    });
+    this.#armSetup();
   }
 
   /** Asks for this membership's ICE configuration, once per unanswered request. */
@@ -1221,21 +1556,25 @@ export class RoomController {
     // An unusable answer does not replace a configuration that is still usable.
     const accepted = acceptRtcConfig(message, this.#options.clock());
     if (accepted !== undefined) this.#runtimeIce = accepted;
-    this.#flushRtcConfigWaiters();
+    this.#flushRtcConfigWaiter();
   }
 
-  #flushRtcConfigWaiters(): void {
-    this.#cancelRtcConfigWait?.();
-    this.#cancelRtcConfigWait = undefined;
-    for (const start of this.#rtcConfigWaiters.splice(0)) start();
+  #flushRtcConfigWaiter(): void {
+    const start = this.#rtcConfigWaiter;
+    this.#rtcConfigWaiter = undefined;
+    if (this.#setup !== undefined) this.#setup.rtcUntil = undefined;
+    this.#armSetup();
+    start?.();
   }
 
   /** Forgets any unanswered request and pending start; their sessions are gone. */
   #dropRtcConfigWait(): void {
     this.#rtcConfigOutstanding = undefined;
-    this.#rtcConfigWaiters.length = 0;
-    this.#cancelRtcConfigWait?.();
-    this.#cancelRtcConfigWait = undefined;
+    this.#rtcConfigWaiter = undefined;
+    if (this.#setup !== undefined) {
+      this.#setup.rtcUntil = undefined;
+      this.#armSetup();
+    }
   }
 
   /** Browser-reported states and counts of a session, without statistics. */
@@ -1324,6 +1663,7 @@ export class RoomController {
     const state = this.#state;
     if (state.phase !== 'in-room' || state.peer === null || peerState === 'closed') return;
     if (peerState === 'failed') {
+      this.#clearSetup();
       this.localSync.setChannel(undefined);
       this.#establishment = undefined;
       // The path last read for the failed session, before its snapshot goes.
@@ -1335,17 +1675,7 @@ export class RoomController {
       };
       // The failed session is discarded, never resurrected. A fresh one
       // replaces it once both sides can signal.
-      const offering = this.#offering;
-      if (
-        offering !== undefined &&
-        offering.peer === this.#peer &&
-        !offering.peer.descriptionSent
-      ) {
-        // The service never saw this negotiation: the next one replaces the
-        // one it does hold.
-        this.#activeNegotiationId = offering.previous;
-      }
-      this.#offering = undefined;
+      this.#abandonOffer();
       this.#peer = undefined;
       this.#resetDiagnostics();
       this.#recovering = true;
@@ -1358,6 +1688,7 @@ export class RoomController {
       } else {
         // The guest's request, or its departure, normally arrives first.
         this.#cancelHostRecovery?.();
+        if (this.#signalingReady && state.peer.signaling === 'connected') this.#beginSetup('host');
         this.#cancelHostRecovery = this.#timers.schedule(HOST_RECOVERY_DELAY_MS, () => {
           this.#cancelHostRecovery = undefined;
           this.#renegotiate();
@@ -1366,11 +1697,13 @@ export class RoomController {
       return;
     }
     if (peerState === 'connected') {
+      this.#clearSetup();
       this.#recovering = false;
       const peer = this.#peer;
       if (peer) {
         this.localSync.setChannel(
-          (body) => this.#peer === peer && peer.sendApplicationMessage(body),
+          (body) =>
+            this.#peer === peer && this.#checkDeadlines() && peer.sendApplicationMessage(body),
         );
         // Established: the run of negotiations without establishment restarts.
         this.#negotiationCount = 1;
@@ -1388,6 +1721,7 @@ export class RoomController {
 
   /** Closes a peer session that is not connected; its negotiation cannot finish. */
   #abandonUnfinishedPeer(): void {
+    this.#clearSetup();
     const peer = this.#peer;
     if (peer !== undefined && peer.state !== 'connected') {
       this.#closePeer();
@@ -1420,6 +1754,9 @@ export class RoomController {
   }
 
   #resetNegotiation(): void {
+    this.#clearSetup();
+    this.#offerExhausted = false;
+    this.#unsentHostAttempts = 0;
     this.#cancelHostRecovery?.();
     this.#cancelHostRecovery = undefined;
     this.#activeNegotiationId = null;
@@ -1431,6 +1768,9 @@ export class RoomController {
   }
 
   #forgetMembership(): void {
+    this.#cancelLease?.();
+    this.#cancelLease = undefined;
+    this.#lease = undefined;
     this.localSync.playback.setRole(null);
     this.localSync.setRoom(null);
     this.#membership = undefined;
@@ -1446,6 +1786,7 @@ export class RoomController {
    * released, and the signaling connection too unless it is kept for reuse.
    */
   #endRoom(notice: RoomNotice, keepSignaling = false): void {
+    this.#clearActionDeadline();
     this.#closePeer();
     this.#cancelReconnect();
     if (!keepSignaling) this.#closeSignaling();
@@ -1460,12 +1801,24 @@ export class RoomController {
   }
 
   #closePeer(): void {
+    this.#clearSetup();
+    this.#abandonOffer();
     this.localSync.setChannel(undefined);
     this.#establishment = undefined;
     const peer = this.#peer;
     this.#peer = undefined;
     peer?.close();
     if (peer !== undefined) this.#resetDiagnostics();
+  }
+
+  #abandonOffer(): void {
+    const offering = this.#offering;
+    this.#offering = undefined;
+    if (offering === undefined || offering.peer.descriptionSent) return;
+    this.#unsentHostAttempts += 1;
+    if (this.#activeNegotiationId === offering.peer.negotiationId) {
+      this.#activeNegotiationId = offering.previous;
+    }
   }
 
   #closeSignaling(code?: number): void {

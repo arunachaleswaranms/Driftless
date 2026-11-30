@@ -162,6 +162,7 @@ function harness(issuerPolicy: RtcConfigPolicy | null = policy()) {
       send(text) {
         raw.push(text);
         received.push(parseStrict(text));
+        return true;
       },
       close() {
         // Not exercised here.

@@ -19,7 +19,12 @@ import {
 } from '@driftless/protocol';
 import { describe, expect, it } from 'vitest';
 import type { RandomSource } from '../src/credentials.js';
-import { RECENT_NEGOTIATION_IDS, RoomStore, type CreateRoomResult } from '../src/roomStore.js';
+import {
+  RECENT_NEGOTIATION_IDS,
+  RoomStore,
+  type CreateRoomResult,
+  type ExpiryEvent,
+} from '../src/roomStore.js';
 import { flipped, proofFor, sequentialRandom } from './support.js';
 
 const TTL = 60_000;
@@ -487,6 +492,7 @@ describe('RoomStore stable membership and resume', () => {
     secret: ResumeSecret,
     now: number,
     challenge = CHALLENGE,
+    recordExpiry?: (event: ExpiryEvent) => void,
   ) {
     return store.resume(
       key,
@@ -495,6 +501,7 @@ describe('RoomStore stable membership and resume', () => {
       challenge,
       proofFor(secret, sessionId, participantId, challenge),
       now,
+      recordExpiry,
     );
   }
 
@@ -635,6 +642,7 @@ describe('RoomStore stable membership and resume', () => {
     store.negotiate(HOST, 'offer', 'A'.repeat(24) as NegotiationId);
     store.connectionLost(GUEST, T0);
     expect(store.expireDue(T0 + GRACE - 1)).toStrictEqual([]);
+    const events: ExpiryEvent[] = [];
     expect(
       resume(
         store,
@@ -643,9 +651,12 @@ describe('RoomStore stable membership and resume', () => {
         joined.guest.participantId,
         joined.resumeSecret,
         T0 + GRACE,
+        CHALLENGE,
+        (event) => events.push(event),
       ),
     ).toStrictEqual({ ok: false, code: 'SESSION_UNAVAILABLE' });
-    expect(store.expireDue(T0 + GRACE)).toStrictEqual([
+    expect(store.expireDue(T0 + GRACE)).toStrictEqual([]);
+    expect(events).toStrictEqual([
       {
         kind: 'guest_timed_out',
         guest: { ...joined.guest, key: undefined },
@@ -663,6 +674,7 @@ describe('RoomStore stable membership and resume', () => {
     const { store, room } = pair();
     store.connectionLost(HOST, T0);
     expect(store.expireDue(T0 + GRACE - 1)).toStrictEqual([]);
+    const events: ExpiryEvent[] = [];
     expect(
       resume(
         store,
@@ -671,9 +683,11 @@ describe('RoomStore stable membership and resume', () => {
         room.host.participantId,
         room.resumeSecret,
         T0 + GRACE,
+        CHALLENGE,
+        (event) => events.push(event),
       ).ok,
     ).toBe(false);
-    const events = store.expireDue(T0 + GRACE);
+    expect(store.expireDue(T0 + GRACE)).toStrictEqual([]);
     expect(events).toStrictEqual([
       {
         kind: 'room_closed',
@@ -726,6 +740,7 @@ describe('RoomStore stable membership and resume', () => {
   it('lets room expiry override any grace period', () => {
     const { store, room, joined } = pair();
     store.connectionLost(GUEST, T0 + TTL - 100);
+    const events: ExpiryEvent[] = [];
     expect(
       resume(
         store,
@@ -734,9 +749,12 @@ describe('RoomStore stable membership and resume', () => {
         joined.guest.participantId,
         joined.resumeSecret,
         T0 + TTL,
+        CHALLENGE,
+        (event) => events.push(event),
       ),
     ).toStrictEqual({ ok: false, code: 'SESSION_UNAVAILABLE' });
-    expect(store.expireDue(T0 + TTL)).toStrictEqual([
+    expect(store.expireDue(T0 + TTL)).toStrictEqual([]);
+    expect(events).toStrictEqual([
       { kind: 'room_closed', reason: 'EXPIRED', connected: [room.host] },
     ]);
     expect(store.memberCount).toBe(0);

@@ -1,20 +1,23 @@
 import { readFileSync } from 'node:fs';
-import { isIP } from 'node:net';
+import { isAbsolute, normalize } from 'node:path';
 import { iceServerUrlKind, type IceServerUrlKind } from '@driftless/protocol';
+import { isLoopbackBind, type TrustedUnixIngress } from './ingress.js';
 import type { RtcConfigPolicy } from './rtcConfig.js';
 
 /** Validated service configuration. */
-export interface SignalingConfig {
+export type SignalingListener =
+  | { readonly host: string; readonly port: number; readonly unix?: never }
+  | { readonly host?: never; readonly port?: never; readonly unix: TrustedUnixIngress };
+
+export type SignalingConfig = SignalingListener & {
   readonly mode: 'development' | 'production';
-  readonly host: string;
-  readonly port: number;
   readonly allowedOrigins: readonly string[];
   readonly roomTtlMs: number;
   readonly reconnectGraceMs: number;
   readonly heartbeatIntervalMs: number;
   /** ICE servers for admitted room members, and the TURN secret. */
   readonly rtc: RtcConfigPolicy;
-}
+};
 
 export type ConfigResult =
   | { readonly ok: true; readonly config: SignalingConfig }
@@ -96,16 +99,6 @@ export function loadConfig(
   const nodeEnv = env.NODE_ENV;
   const mode = nodeEnv === 'production' ? 'production' : 'development';
 
-  const host = env.SIGNALING_HOST ?? DEFAULT_HOST;
-  if (host !== 'localhost' && isIP(host) === 0) {
-    return fail('SIGNALING_HOST must be an IP address literal or "localhost".');
-  }
-
-  const port = readInteger(env.SIGNALING_PORT, DEFAULT_PORT, 0, 65_535);
-  if (port === undefined) {
-    return fail('SIGNALING_PORT must be an integer from 0 to 65535 (0 selects a free port).');
-  }
-
   const ttlSeconds = readInteger(
     env.SIGNALING_ROOM_TTL_SECONDS,
     DEFAULT_ROOM_TTL_SECONDS,
@@ -142,18 +135,23 @@ export function loadConfig(
     );
   }
 
+  const listener = loadListener(env, mode);
+  const tlsRequired = mode === 'production' || env.SIGNALING_INGRESS_MODE === 'trusted-unix-proxy';
   const rawOrigins = env.SIGNALING_ALLOWED_ORIGINS;
   let allowedOrigins: readonly string[];
   if (rawOrigins === undefined) {
-    if (mode === 'production') {
-      return fail('SIGNALING_ALLOWED_ORIGINS is required when NODE_ENV=production.');
+    if (tlsRequired) {
+      return fail(
+        'SIGNALING_ALLOWED_ORIGINS is required in production or trusted-unix-proxy mode.',
+      );
     }
     allowedOrigins = DEVELOPMENT_ORIGINS;
   } else {
-    const parsed = parseOrigins(rawOrigins, mode);
+    const parsed = parseOrigins(rawOrigins, tlsRequired ? 'production' : 'development');
     if (typeof parsed === 'string') return fail(parsed);
     allowedOrigins = parsed;
   }
+  if (typeof listener === 'string') return fail(listener);
 
   const rtc = loadRtcPolicy(env, readSecretFile);
   if (typeof rtc === 'string') return fail(rtc);
@@ -162,8 +160,7 @@ export function loadConfig(
     ok: true,
     config: {
       mode,
-      host,
-      port,
+      ...listener,
       allowedOrigins,
       roomTtlMs: ttlSeconds * 1000,
       reconnectGraceMs: graceSeconds * 1000,
@@ -171,6 +168,52 @@ export function loadConfig(
       rtc,
     },
   };
+}
+
+function loadListener(env: Environment, mode: SignalingConfig['mode']): SignalingListener | string {
+  const ingress = env.SIGNALING_INGRESS_MODE ?? 'direct-loopback';
+  const path = env.SIGNALING_SOCKET_PATH;
+  const uid = env.SIGNALING_SERVICE_UID;
+  const proxy = env.SIGNALING_PROXY_UID;
+  const gid = env.SIGNALING_SOCKET_GID;
+  if (ingress === 'direct-loopback') {
+    if (
+      mode === 'production' ||
+      path !== undefined ||
+      uid !== undefined ||
+      proxy !== undefined ||
+      gid !== undefined
+    ) {
+      return 'direct-loopback is a development listener and cannot use Unix ingress settings.';
+    }
+    const host = env.SIGNALING_HOST ?? DEFAULT_HOST;
+    if (!isLoopbackBind(host)) return 'SIGNALING_HOST must be 127.0.0.1 or ::1.';
+    const port = readInteger(env.SIGNALING_PORT, DEFAULT_PORT, 0, 65_535);
+    if (port === undefined) {
+      return 'SIGNALING_PORT must be an integer from 0 to 65535 (0 selects a free port).';
+    }
+    return { host, port };
+  }
+  if (ingress !== 'trusted-unix-proxy') return 'SIGNALING_INGRESS_MODE is invalid.';
+  if (env.SIGNALING_HOST !== undefined || env.SIGNALING_PORT !== undefined) {
+    return 'trusted-unix-proxy cannot use SIGNALING_HOST or SIGNALING_PORT.';
+  }
+  if (
+    path === undefined ||
+    !isAbsolute(path) ||
+    normalize(path) !== path ||
+    path.endsWith('/') ||
+    path.includes('\0')
+  ) {
+    return 'SIGNALING_SOCKET_PATH must name an absolute, normalized filesystem socket path.';
+  }
+  const serviceUid = readInteger(uid, 0, 1, 999_999);
+  const proxyUid = readInteger(proxy, 0, 1, 999_999);
+  const socketGid = readInteger(gid, 0, 1, 999_999);
+  if (!serviceUid || !proxyUid || !socketGid || serviceUid === proxyUid) {
+    return 'Trusted Unix ingress requires distinct service and proxy UIDs and a restricted socket GID.';
+  }
+  return { unix: { path, serviceUid, proxyUid, socketGid } };
 }
 
 /**

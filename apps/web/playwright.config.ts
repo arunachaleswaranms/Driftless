@@ -1,15 +1,13 @@
 import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
+import { SIGNALING_ORIGIN, WEB_ORIGIN } from './e2e/signalingFixture.ts';
 
-const PORT = 4173;
-const baseURL = `http://localhost:${String(PORT)}`;
+const baseURL = WEB_ORIGIN;
 const isCI = Boolean(process.env.CI);
 
 // The browser tests start their own signaling service on loopback, on a
 // controlled port that the development default (8787) does not use, and the
 // preview server forwards the application's same-origin /v1/signaling path to
 // it. Nothing contacts a public signaling, STUN, or TURN service.
-const SIGNALING_PORT = Number(process.env.DRIFTLESS_E2E_SIGNALING_PORT ?? '8790');
-const SIGNALING_ORIGIN = `http://127.0.0.1:${String(SIGNALING_PORT)}`;
 
 // Playwright's own Chromium always runs. DRIFTLESS_E2E_CHROME=1 also runs
 // every test in the Google Chrome installed on this machine, as additional
@@ -24,6 +22,7 @@ if (process.env.DRIFTLESS_E2E_CHROME === '1') {
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,
+  workers: 1,
   forbidOnly: isCI,
   retries: 0,
   reporter: isCI ? [['list'], ['html', { open: 'never' }]] : 'list',
@@ -42,19 +41,7 @@ export default defineConfig({
   // Playwright stops both when the run ends.
   webServer: [
     {
-      command:
-        'npm run build --workspace @driftless/signaling && npm run start --workspace @driftless/signaling',
-      url: `${SIGNALING_ORIGIN}/healthz`,
-      reuseExistingServer: false,
-      timeout: 120_000,
-      env: {
-        SIGNALING_HOST: '127.0.0.1',
-        SIGNALING_PORT: String(SIGNALING_PORT),
-        SIGNALING_ALLOWED_ORIGINS: baseURL,
-      },
-    },
-    {
-      command: 'npm run build && npm run preview',
+      command: 'npm run build --workspace @driftless/signaling && npm run build && npm run preview',
       url: baseURL,
       reuseExistingServer: false,
       timeout: 120_000,

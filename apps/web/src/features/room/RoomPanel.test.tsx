@@ -78,7 +78,7 @@ async function createdRoom() {
         resumeSecret: RESUME_SECRET,
         participantId: HOST_ID,
         role: 'host',
-        expiresAt: 1,
+        expiresAt: 3_600_000,
       },
     });
   });
@@ -170,7 +170,9 @@ describe('RoomPanel', () => {
       fireEvent.click(within(invite).getByRole('button', { name: 'Copy room ID' }));
       await flush();
     });
-    expect(invite.textContent).toContain('Could not copy the room ID.');
+    expect(invite.textContent).toContain(
+      'Could not copy the invite. Reveal it to copy it manually.',
+    );
   });
 
   it('submits the join form, clears its fields, and shows a sanitized error', async () => {
@@ -194,7 +196,7 @@ describe('RoomPanel', () => {
     });
     const alert = within(region).getByRole('alert');
     expect(alert.textContent).toBe(
-      'That room is not available. Check the room ID and invite secret, or ask the host for a new invite.',
+      'Could not join this room. Check the invite or ask the host for a current one.',
     );
     expect(alert.textContent).not.toContain('server text');
     // The form is rebuilt empty: nothing typed survives the attempt.
@@ -285,7 +287,7 @@ describe('RoomPanel', () => {
       }
     });
     expect(within(region).getByRole('alert').textContent).toBe(
-      'The room session could not be recovered, and the peer connection was closed. Create or join a room to start again.',
+      'Could not restore the room. Ask the host for a new invite or create a room.',
     );
     expect(within(region).getByRole('button', { name: 'Create room' })).toBeDefined();
   });

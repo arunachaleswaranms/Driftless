@@ -55,9 +55,9 @@ Phase 3 — Local Sync Mode: **MERGED / CLOSED / PASS**.
 - Approved Phase 3 head — `fd521b7428aaf271eb33cb875c12af37779ea20f`.
 - Final physical qualification evidence commit — `96af2f651e923f359ac7c38b236a590f74bb2ba2`. See the [Phase 3 qualification record](docs/PHASE3_QUALIFICATION.md).
 
-Phase 4 — Room Reliability & UX: **NOT STARTED / PREFLIGHT**. Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
+Phase 4 — Room Reliability & UX: **PHASE 4A IMPLEMENTED / LOCAL VERIFICATION PASS / AWAITING INDEPENDENT REVIEW**. Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
 
-Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4 production implementation is **NOT STARTED**. Phase 4A awaits separate implementation authorization.
+Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4A is authorized on `phase/4-room-reliability-ux`, including [AC-4A-001](docs/PHASE4_DESIGN.md#36-approved-implementation-clarification-ac-4a-001). See the [Phase 4A implementation record](docs/PHASE4A_IMPLEMENTATION.md) and [local verification](docs/evidence/phase4a/2026-11-30-local-verification.md). Phases 4B, 4C, and 4D are **NOT STARTED**.
 
 ### Recorded software baseline
 

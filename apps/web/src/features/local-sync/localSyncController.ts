@@ -54,12 +54,17 @@ export class LocalSyncController {
   #send: ((body: ApplicationBody) => boolean) | undefined;
   readonly adapters: LocalSyncAdapters;
   #playback: LocalMediaSelection['status'] = 'loading';
-  constructor(adapters: LocalSyncAdapters = browserAdapters, syncAdapters?: SyncAdapters) {
+  constructor(
+    adapters: LocalSyncAdapters = browserAdapters,
+    syncAdapters?: SyncAdapters,
+    mayApplyRoomEffect?: () => boolean,
+  ) {
     this.adapters = adapters;
     this.playback = new PlaybackSyncController(
       this,
       (body) => this.#send?.(body) === true,
       syncAdapters,
+      mayApplyRoomEffect,
     );
   }
   getState = () => this.#state;

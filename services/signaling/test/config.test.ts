@@ -30,8 +30,11 @@ describe('loadConfig', () => {
   it('reads explicit values', () => {
     const result = loadConfig({
       NODE_ENV: 'production',
-      SIGNALING_HOST: '0.0.0.0',
-      SIGNALING_PORT: '9000',
+      SIGNALING_INGRESS_MODE: 'trusted-unix-proxy',
+      SIGNALING_SOCKET_PATH: '/var/run/driftless/signaling.sock',
+      SIGNALING_SERVICE_UID: '800',
+      SIGNALING_PROXY_UID: '801',
+      SIGNALING_SOCKET_GID: '802',
       SIGNALING_ALLOWED_ORIGINS: 'https://app.example, https://staging.example:8443',
       SIGNALING_ROOM_TTL_SECONDS: '600',
       SIGNALING_RECONNECT_GRACE_SECONDS: '45',
@@ -41,8 +44,12 @@ describe('loadConfig', () => {
       ok: true,
       config: {
         mode: 'production',
-        host: '0.0.0.0',
-        port: 9000,
+        unix: {
+          path: '/var/run/driftless/signaling.sock',
+          serviceUid: 800,
+          proxyUid: 801,
+          socketGid: 802,
+        },
         allowedOrigins: ['https://app.example', 'https://staging.example:8443'],
         roomTtlMs: 600_000,
         reconnectGraceMs: 45_000,
@@ -52,11 +59,14 @@ describe('loadConfig', () => {
     });
   });
 
-  it('accepts IPv6 literals, localhost, and port 0', () => {
-    for (const host of ['::1', '::', 'localhost', '192.168.1.10']) {
+  it('accepts only literal loopbacks and permits port 0', () => {
+    for (const host of ['::1', '127.0.0.1']) {
       expect(loadConfig({ SIGNALING_HOST: host }).ok).toBe(true);
     }
     expect(loadConfig({ SIGNALING_PORT: '0' }).ok).toBe(true);
+    for (const host of ['::', 'localhost', '192.168.1.10', '0.0.0.0']) {
+      expect(error({ SIGNALING_HOST: host })).toContain('SIGNALING_HOST');
+    }
   });
 
   it('rejects invalid hosts', () => {
@@ -148,6 +158,31 @@ describe('loadConfig', () => {
     expect(
       error({ NODE_ENV: 'production', SIGNALING_ALLOWED_ORIGINS: 'http://localhost:5173' }),
     ).toContain('https');
+  });
+
+  it('rejects incompatible listener and trust settings without fallback', () => {
+    const unix = {
+      NODE_ENV: 'production',
+      SIGNALING_INGRESS_MODE: 'trusted-unix-proxy',
+      SIGNALING_SOCKET_PATH: '/run/driftless/signaling.sock',
+      SIGNALING_SERVICE_UID: '801',
+      SIGNALING_PROXY_UID: '802',
+      SIGNALING_SOCKET_GID: '803',
+      SIGNALING_ALLOWED_ORIGINS: 'https://app.example',
+    };
+    expect(error({ SIGNALING_SOCKET_PATH: '/run/driftless/signaling.sock' })).toContain(
+      'direct-loopback',
+    );
+    expect(
+      error({ NODE_ENV: 'production', SIGNALING_ALLOWED_ORIGINS: 'https://app.example' }),
+    ).toContain('direct-loopback');
+    expect(error({ ...unix, SIGNALING_HOST: '127.0.0.1' })).toContain('SIGNALING_HOST');
+    expect(error({ ...unix, SIGNALING_PORT: '0' })).toContain('SIGNALING_PORT');
+    expect(error({ ...unix, SIGNALING_PROXY_UID: '801' })).toContain('distinct');
+    expect(error({ ...unix, SIGNALING_SOCKET_PATH: 'signaling.sock' })).toContain('absolute');
+    expect(error({ ...unix, SIGNALING_INGRESS_MODE: 'fallback' })).toContain(
+      'SIGNALING_INGRESS_MODE',
+    );
   });
 
   it('does not echo rejected values', () => {

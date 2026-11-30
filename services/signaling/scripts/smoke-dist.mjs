@@ -55,8 +55,9 @@ const started = new Promise((resolve) => {
     if (event.event === 'server_started') resolve(event);
   });
 });
-const { host, port } = await withTimeout(started, 'server start');
-assert.equal(host, '127.0.0.1');
+const { mode, port } = await withTimeout(started, 'server start');
+assert.equal(mode, 'direct-loopback');
+const host = '127.0.0.1';
 
 const health = await fetch(`http://${host}:${port}/healthz`, { headers: { connection: 'close' } });
 assert.equal(health.status, 200);

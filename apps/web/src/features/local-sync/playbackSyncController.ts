@@ -56,15 +56,18 @@ export class PlaybackSyncController {
   readonly #listeners = new Set<() => void>();
   readonly #unsubscribe: () => void;
   readonly continuous: ContinuousSyncController;
+  readonly #mayApplyRoomEffect: () => boolean;
   readonly readiness: LocalSyncController;
   readonly send: (body: ApplicationBody) => boolean;
   constructor(
     readiness: LocalSyncController,
     send: (body: ApplicationBody) => boolean,
     syncAdapters?: SyncAdapters,
+    mayApplyRoomEffect: () => boolean = () => true,
   ) {
     this.readiness = readiness;
     this.send = send;
+    this.#mayApplyRoomEffect = mayApplyRoomEffect;
     this.continuous = new ContinuousSyncController(
       () => ({ authority: this.#state.authority, role: this.#state.role, video: this.#video }),
       (body) => {
@@ -72,7 +75,7 @@ export class PlaybackSyncController {
         if (!sent) this.readiness.setChannel(undefined);
         return sent;
       },
-      (position) => this.#seek(position),
+      (position) => this.#mayApplyRoomEffect() && this.#seek(position),
       () => {
         this.#unavailable();
       },
@@ -154,6 +157,7 @@ export class PlaybackSyncController {
     this.#reconcile();
   }
   async ready(): Promise<void> {
+    if (!this.#mayApplyRoomEffect()) return;
     const video = this.#video,
       id = this.#selectionId,
       generation = this.#generation,
@@ -178,7 +182,8 @@ export class PlaybackSyncController {
     } catch {
       /* Fixed message only. */
     }
-    if (generation !== this.#generation || video !== this.#video) return;
+    if (!this.#mayApplyRoomEffect() || generation !== this.#generation || video !== this.#video)
+      return;
     this.#pause();
     success = this.#seekSeconds(position) && success;
     this.#state = { ...this.#state, preparing: false, error: success ? null : PREPARATION_ERROR };
@@ -205,10 +210,10 @@ export class PlaybackSyncController {
     else this.#unavailable();
   }
   receiveSync(body: SyncBody): void {
-    this.continuous.receive(body);
+    if (this.#mayApplyRoomEffect()) this.continuous.receive(body);
   }
   receive(body: PlaybackBody): void {
-    if (this.#state.role !== 'guest' || !this.#video) return;
+    if (!this.#mayApplyRoomEffect() || this.#state.role !== 'guest' || !this.#video) return;
     const next = guestPlayback(this.#state.authority, body);
     if (next === this.#state.authority) return;
     this.continuous.resetCorrection();
@@ -224,6 +229,7 @@ export class PlaybackSyncController {
     this.#notify();
   }
   #canHost(): boolean {
+    if (!this.#mayApplyRoomEffect()) return false;
     return this.#state.role === 'host' && this.#state.authority.active;
   }
   #commit(type: PlaybackBody['type']): void {

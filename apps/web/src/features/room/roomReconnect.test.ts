@@ -109,7 +109,7 @@ async function hostInRoom(harness: Harness = setup()) {
       resumeSecret: HOST_RESUME,
       participantId: HOST_ID,
       role: 'host',
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -169,7 +169,7 @@ async function guestInRoom(harness: Harness = setup()) {
       participantId: GUEST_ID,
       role: 'guest',
       peer: { participantId: HOST_ID, role: 'host' },
-      expiresAt: 1,
+      expiresAt: 3_600_000,
     },
   });
   return harness;
@@ -235,7 +235,7 @@ function resumedPayload(
   const common = {
     sessionId: SESSION_ID,
     roomId: ROOM_ID,
-    expiresAt: 1,
+    expiresAt: 3_600_000,
     activeNegotiationId,
     negotiationCount,
   };
@@ -275,7 +275,7 @@ describe('signaling reconnect with a working data channel', () => {
     expect(pc.closed).toBe(false);
     expect(channel.closed).toBe(false);
     // The first attempt is immediate, and only one schedule exists.
-    expect(harness.timers.pendingDelays).toStrictEqual([0]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, 0]);
 
     const second = await attemptUntilProof(harness);
     expect(second.sent.map((message) => [message.type, message.sequence])).toStrictEqual([
@@ -314,7 +314,7 @@ describe('signaling reconnect with a working data channel', () => {
     expect(pc.channels).toHaveLength(1);
     expect(second.sentOfType('RTC_OFFER')).toStrictEqual([]);
     expect(second.sentOfType('RTC_RECOVER')).toStrictEqual([]);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('resumes a guest the same way', async () => {
@@ -371,7 +371,7 @@ describe('bounded reconnect schedule', () => {
     // The first attempt cannot open.
     harness.socket().drop();
     await flush();
-    expect(harness.timers.pendingDelays).toStrictEqual([RECONNECT_DELAYS_MS[1]]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, RECONNECT_DELAYS_MS[1]]);
     // The second is refused: the session is not available.
     const refused = await attemptUntilProof(harness, 250);
     refused.deliver({
@@ -381,7 +381,7 @@ describe('bounded reconnect schedule', () => {
     await flush();
     // Abandoned, not ended: the service holds the membership on this close code.
     expect(refused.closeCalls).toStrictEqual([4000]);
-    expect(harness.timers.pendingDelays).toStrictEqual([RECONNECT_DELAYS_MS[2]]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_599_750, RECONNECT_DELAYS_MS[2]]);
     // The third succeeds.
     const third = await attemptUntilProof(harness, 500);
     third.deliver({
@@ -391,7 +391,7 @@ describe('bounded reconnect schedule', () => {
     await flush();
     expect(inRoom(harness.controller.getState()).signaling).toBe('connected');
     expect(harness.sockets).toHaveLength(4);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('abandons an attempt that gets no answer in time', async () => {
@@ -406,7 +406,7 @@ describe('bounded reconnect schedule', () => {
     expect(hung.closeCalls).toStrictEqual([]);
     await harness.timers.advance(1);
     expect(hung.closeCalls).toStrictEqual([4000]);
-    expect(harness.timers.pendingDelays).toStrictEqual([RECONNECT_DELAYS_MS[1]]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_595_000, RECONNECT_DELAYS_MS[1]]);
   });
 
   it('gives up after the last attempt and ends the room safely', async () => {
@@ -757,7 +757,7 @@ describe('the other participant reconnecting', () => {
       .deliver({ type: 'ROOM_CLOSED', payload: { reason: 'HOST_RECONNECT_TIMEOUT' } });
     expect(pc.closed).toBe(true);
     expect(statusText(harness.controller.getState())).toBe(
-      'The host did not reconnect in time, so the room is closed. You are not in a room.',
+      'The host did not reconnect. This room is closed. You are not in a room.',
     );
   });
 
@@ -782,7 +782,7 @@ describe('peer transport recovery', () => {
     expect(channel.closed).toBe(true);
     expect(statusText(harness.controller.getState())).toBe('Peer connection lost. Recovering…');
     // Unprompted, the host waits briefly before it offers.
-    expect(harness.timers.pendingDelays).toStrictEqual([HOST_RECOVERY_DELAY_MS]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, 12_000, HOST_RECOVERY_DELAY_MS]);
     await harness.timers.advance(HOST_RECOVERY_DELAY_MS - 1);
     expect(harness.connections).toHaveLength(1);
     await harness.timers.advance(1);
@@ -857,7 +857,7 @@ describe('peer transport recovery', () => {
     await harness.timers.advance(HOST_RECOVERY_DELAY_MS * 10);
     expect(harness.connections).toHaveLength(MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT);
     expect(inRoom(harness.controller.getState()).peer?.connection).toBe('failed');
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('host: a guest that leaves during the wait gets no recovery negotiation', async () => {
@@ -867,7 +867,7 @@ describe('peer transport recovery', () => {
       type: 'ROOM_PARTICIPANT_LEFT',
       payload: { participantId: GUEST_ID, reason: 'LEFT' },
     });
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
     await harness.timers.advance(HOST_RECOVERY_DELAY_MS * 10);
     expect(harness.connections).toHaveLength(1);
     expect(harness.socket().sentOfType('RTC_RECOVER')).toStrictEqual([]);
@@ -878,7 +878,7 @@ describe('peer transport recovery', () => {
     pc.setConnectionState('failed');
     harness.socket().deliver({ type: 'RTC_RECOVERY_REQUEST', payload: { negotiationId } });
     expect(harness.connections).toHaveLength(2);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(2);
     await harness.timers.advance(HOST_RECOVERY_DELAY_MS * 10);
     expect(harness.connections).toHaveLength(2);
   });
@@ -986,7 +986,7 @@ describe('peer transport recovery', () => {
     expect(new Set(offers.map((m) => m.payload.negotiationId)).size).toBe(
       MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
     );
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
     harness.controller.leaveRoom();
     expect(harness.socket().sent.at(-1)?.type).toBe('ROOM_LEAVE');
   });
@@ -1178,9 +1178,9 @@ describe('leaving while signaling is reconnecting', () => {
     await harness.timers.advance(0);
     harness.socket().drop();
     await flush();
-    expect(harness.timers.pendingDelays).toStrictEqual([RECONNECT_DELAYS_MS[1]]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, RECONNECT_DELAYS_MS[1]]);
     harness.controller.leaveRoom();
-    expect(harness.timers.pendingDelays).toStrictEqual([0]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, 0, 30_000]);
     const socket = await resumedForLeave(harness);
     socket.deliver({ type: 'SESSION_RESUMED', payload: resumedPayload('guest') });
     expect(socket.sent.at(-1)?.type).toBe('ROOM_LEAVE');
@@ -1249,7 +1249,11 @@ describe('leaving while signaling is reconnecting', () => {
     await silent.harness.timers.advance(RESUME_ATTEMPT_TIMEOUT_MS);
     // No answer in time: abandoned (resumable), and the next attempt runs.
     expect(socket.closeCalls).toStrictEqual([4000]);
-    expect(silent.harness.timers.pendingDelays).toStrictEqual([LEAVE_RETRY_DELAYS_MS[1]]);
+    expect(silent.harness.timers.pendingDelays).toStrictEqual([
+      25_000,
+      3_595_000,
+      LEAVE_RETRY_DELAYS_MS[1],
+    ]);
 
     const refused = await connectedHost();
     refused.harness.socket().drop();
@@ -1268,7 +1272,7 @@ describe('leaving while signaling is reconnecting', () => {
     harness.socket().drop();
     harness.controller.leaveRoom();
     harness.controller.leaveRoom();
-    expect(harness.timers.pendingDelays).toStrictEqual([0]);
+    expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, 0, 30_000]);
     harness.controller.shutdown();
     expect(harness.controller.getState()).toStrictEqual({ phase: 'idle', notice: null });
     expect(harness.timers.pendingCount).toBe(0);
@@ -1281,7 +1285,7 @@ describe('leaving while signaling is reconnecting', () => {
     harness.controller.leaveRoom();
     expect(harness.socket().sent.at(-1)?.type).toBe('ROOM_LEAVE');
     expect(harness.sockets).toHaveLength(1);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(2);
     harness.socket().deliver({ type: 'ROOM_LEFT', payload: {} });
     expect(harness.controller.getState()).toStrictEqual({ phase: 'idle', notice: 'left' });
     expect(harness.socket().closeCalls).toStrictEqual([]);
@@ -1442,7 +1446,7 @@ describe('repeated recovery without lifetime exhaustion (Phase 3 recovery harden
     expect(
       harness.sockets.filter((socket) => socket.readyState !== FakeWebSocket.CLOSED),
     ).toHaveLength(1);
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   }
 
   it('host: 20 consecutive established recoveries in one membership, then another is still allowed', async () => {
@@ -1552,7 +1556,7 @@ describe('mobile stale-socket resume (Phase 3 recovery hardening)', () => {
   ): Promise<number> {
     for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt += 1) {
       const before = harness.sockets.length;
-      const delay = harness.timers.pendingDelays[0];
+      const delay = harness.timers.pendingDelays.find((pending) => pending <= 4000);
       if (delay === undefined) throw new Error('no attempt scheduled');
       await harness.timers.advance(delay);
       expect(harness.sockets).toHaveLength(before + 1);
@@ -1643,7 +1647,7 @@ describe('mobile stale-socket resume (Phase 3 recovery hardening)', () => {
     expect(harness.socket().sentOfType('RTC_ESTABLISHED').at(-1)?.payload).toStrictEqual({
       negotiationId: idOf(2),
     });
-    expect(harness.timers.pendingCount).toBe(0);
+    expect(harness.timers.pendingCount).toBe(1);
   });
 
   it('after several established recoveries, survives a stale-socket outage and recovers again', async () => {

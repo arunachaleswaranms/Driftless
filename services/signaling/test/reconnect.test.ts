@@ -76,6 +76,7 @@ function harness(options: { rateLimit?: { burst: number; perSecond: number } } =
       send(text) {
         raw.push(text);
         received.push(parseStrict(text));
+        return true;
       },
       close(code, reason) {
         closes.push({ code, reason });
@@ -250,7 +251,7 @@ describe('signaling loss and presence', () => {
     expect(expectType(late.last(), 'ERROR').payload.code).toBe('ROOM_UNAVAILABLE');
   });
 
-  it('tells a guest that joins while the host is away, and the host when it returns', () => {
+  it('suspends a vacant invite while its host is in grace and reopens it on authenticated resume', () => {
     const h = harness();
     const host = h.connect();
     host.send('ROOM_CREATE');
@@ -261,20 +262,22 @@ describe('signaling loss and presence', () => {
       roomId: created.payload.roomId,
       inviteSecret: created.payload.inviteSecret,
     });
-    expect(guest.received.map((message) => message.type)).toStrictEqual([
-      'ROOM_JOINED',
-      'ROOM_PARTICIPANT_CONNECTION',
-    ]);
-    const joined = expectType(guest.received[0], 'ROOM_JOINED');
+    expect(expectType(guest.last(), 'ERROR').payload.code).toBe('ROOM_UNAVAILABLE');
+    expect(guest.connection.state).toBe('NOT_IN_ROOM');
     const { client } = h.resume(
       created.payload.sessionId,
       created.payload.participantId,
       created.payload.resumeSecret,
     );
-    expect(expectType(client.last(), 'SESSION_RESUMED').payload.peer).toStrictEqual({
+    expect(expectType(client.last(), 'SESSION_RESUMED').payload.peer).toBeNull();
+    guest.send('ROOM_JOIN', {
+      roomId: created.payload.roomId,
+      inviteSecret: created.payload.inviteSecret,
+    });
+    const joined = expectType(guest.last(), 'ROOM_JOINED');
+    expect(expectType(client.last(), 'ROOM_PARTICIPANT_JOINED').payload.participant).toStrictEqual({
       participantId: joined.payload.participantId,
       role: 'guest',
-      signaling: 'CONNECTED',
     });
   });
 
@@ -382,7 +385,7 @@ describe('resume authentication', () => {
       challenge,
       proof: proofFor(resumeSecret, sessionId, participantId, challenge),
     });
-    expect(expectType(first.last(), 'ERROR').payload.code).toBe('INVALID_STATE');
+    expectUnavailable(first.last());
     expect(h.controller.pendingChallengeCount).toBe(0);
 
     // A proof captured for one challenge does not answer another.
@@ -520,7 +523,7 @@ describe('resume authentication', () => {
       challenge: 'C'.repeat(32) as ResumeChallenge,
       proof: 'A'.repeat(43) as ResumeProof,
     });
-    expect(expectType(client.last(), 'ERROR').payload.code).toBe('INVALID_STATE');
+    expectUnavailable(client.last());
     client.send('SESSION_RESUME_BEGIN', {
       sessionId: created.payload.sessionId,
       participantId: created.payload.participantId,
