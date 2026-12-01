@@ -7,7 +7,8 @@ import { accounting } from './accounting.mjs';
 import { continuityComplete, eventStatus, mediaStatus } from './continuity.mjs';
 import { retrieveSeal } from './seal.mjs';
 import { driftGates, samplePair, scoreSamples } from './drift.mjs';
-import { makeManifest, serialize, writeManifest } from './manifest.mjs';
+import { makeManifest, rehearsalKey, serialize, writeManifest } from './manifest.mjs';
+import { boundedEvaluation, verifyCurrentPair } from './collector.mjs';
 import { readiness } from './readiness.mjs';
 import {
   bracket,
@@ -443,6 +444,7 @@ const digest = 'd'.repeat(64);
 const provenance = {
   source: sha,
   browser: { name: 'Chromium', version: '158.0.1.0' },
+  acquisition: 'launched',
   platform: 'darwin',
   hashes: Object.fromEntries(
     [
@@ -457,6 +459,247 @@ const provenance = {
   ),
   fixture: { sha256: digest, bytes: 11976311, seconds: 2100 },
 };
+
+function privateRuns(miss = () => null, seconds = 60) {
+  const window = timeline(0, seconds);
+  const unloaded = accounting([], window).seal([], { complete: true, observedAt: window.t2 });
+  return structuredClone(
+    ['unloaded', 'loaded'].map((profile) => ({
+      profile,
+      matchKey: rehearsalKey(provenance),
+      warmupMs: 10000,
+      complete: true,
+      requestedMs: seconds * 1000,
+      completedMs: seconds * 1000,
+      drainMs: 5000,
+      cutoffMs: seconds * 1000 + 5000,
+      retrievalMs: 60,
+      elapsedMs: seconds * 1000 + 5060,
+      cleanup: true,
+      drift: scoreSamples(
+        Array.from({ length: seconds }, (_, index) => ({
+          index,
+          sample: { atMs: window.t0 + 1000 * index + 1, valid: true, driftMs: 5 },
+        })),
+        window,
+      ),
+      social: profile === 'unloaded' ? unloaded : seal(example(seconds, miss)),
+      continuity: { complete: true, violation: false, gaps: 0, events: 0 },
+      clockMetrics: { valid: 2, rejected: 0, maxRttMs: 20, maxAgeMs: 1000 },
+      native: [null, null],
+      anomalies: [],
+    })),
+  );
+}
+
+const changeRun = (fn) => {
+  const runs = privateRuns();
+  fn(runs[1], runs);
+  return runs;
+};
+
+test('P4D1-F06 private readiness requires 59 in every 60-second row and explicit work when shortened', () => {
+  for (const [runs, verdict] of [
+    [privateRuns(), 'PASS'],
+    [privateRuns(({ cycle }) => (cycle === 0 ? 'occupied' : null)), 'PASS'],
+    [privateRuns(({ cycle, row }) => (row === 2 && cycle < 2 ? 'occupied' : null)), 'FAIL'],
+    [privateRuns(() => 'occupied'), 'FAIL'],
+    [privateRuns(() => 'native_failure'), 'FAIL'],
+    [privateRuns(() => 'late', 2), 'FAIL'],
+    [privateRuns(() => null, 2), 'PASS'],
+  ]) {
+    const result = makeManifest(provenance, runs);
+    assert.equal(result.instrument, verdict);
+    assert.equal(result.qualification, 'GAP');
+    assert.equal(JSON.parse(serialize(result)).instrument, verdict);
+  }
+});
+
+for (const [name, change, expected] of [
+  [
+    'wrong scheduled denominator',
+    (r) => {
+      r.social.rows[0].scheduled--;
+    },
+    'GAP',
+  ],
+  [
+    'wrong attempted arithmetic',
+    (r) => {
+      r.social.rows[0].attempted--;
+    },
+    'GAP',
+  ],
+  [
+    'wrong rejection reason totals',
+    (r) => {
+      r.social.rows[0].reasons.busy++;
+    },
+    'GAP',
+  ],
+  [
+    'wrong miss reason totals',
+    (r) => {
+      r.social.rows[0].misses.occupied++;
+    },
+    'GAP',
+  ],
+  [
+    'handoff without dispatch',
+    (r) => {
+      r.social.rows[0].dispatched--;
+    },
+    'FAIL',
+  ],
+  [
+    'invalid or mistimed sample',
+    (r) => {
+      r.drift.invalidSlots++;
+    },
+    'GAP',
+  ],
+  [
+    'duplicate sample record',
+    (r) => {
+      const w = timeline(0, 1);
+      r.drift.invalidSlots = scoreSamples(
+        [
+          { index: 0, sample: null },
+          { index: 0, sample: null },
+        ],
+        w,
+      ).invalidSlots;
+    },
+    'GAP',
+  ],
+  [
+    'unaccounted slot',
+    (r) => {
+      r.drift.unaccountedSlots++;
+    },
+    'GAP',
+  ],
+  [
+    'incorrect coverage denominator',
+    (r) => {
+      r.drift.summary.expectedSamples--;
+    },
+    'GAP',
+  ],
+  [
+    'unequal legitimate durations',
+    (_r, runs) => {
+      runs[1] = privateRuns(() => null, 59)[1];
+    },
+    'GAP',
+  ],
+  [
+    'excessive retrieval',
+    (r) => {
+      r.retrievalMs = 251;
+      r.elapsedMs = 65251;
+    },
+    'GAP',
+  ],
+  [
+    'unexpected duplicate slot',
+    (r) => {
+      r.social.issues.duplicate++;
+    },
+    'FAIL',
+  ],
+  [
+    'post-cutoff or unmatched evidence',
+    (r) => {
+      r.social.issues.late++;
+    },
+    'GAP',
+  ],
+  [
+    'measured violation and missing evidence',
+    (r) => {
+      r.cleanup = false;
+      r.continuity.violation = true;
+    },
+    'FAIL',
+  ],
+  [
+    'matched drift delta outside the frozen limit',
+    (r) => {
+      r.drift.summary.p95Ms = r.drift.summary.p99Ms = r.drift.summary.maximumMs = 100;
+    },
+    'FAIL',
+  ],
+  [
+    'unfinished run',
+    (r) => {
+      r.complete = false;
+      r.completedMs = 0;
+    },
+    'GAP',
+  ],
+]) {
+  test('P4D1-F06 rejects private readiness with ' + name, () => {
+    const value = makeManifest(provenance, changeRun(change));
+    assert.equal(value.instrument, expected);
+    assert.throws(() => serialize({ ...value, instrument: 'PASS' }), /Invalid/);
+  });
+}
+
+test('P4D1-F06 disallows reordered or duplicate rows and independently binds each run provenance', () => {
+  const runs = privateRuns();
+  assert.throws(() => serialize(makeManifest(provenance, runs.toReversed())), /Invalid/);
+  assert.throws(
+    () =>
+      serialize(
+        makeManifest(
+          provenance,
+          changeRun((r) => {
+            r.social.rows[1].name = r.social.rows[0].name;
+          }),
+        ),
+      ),
+    /Invalid/,
+  );
+  for (const changed of [
+    { source: 'f'.repeat(40) },
+    { hashes: { ...provenance.hashes, executedBundle: 'f'.repeat(64) } },
+    { hashes: { ...provenance.hashes, observer: 'f'.repeat(64) } },
+    { fixture: { ...provenance.fixture, sha256: 'f'.repeat(64) } },
+  ]) {
+    const value = makeManifest({ ...provenance, ...changed }, runs);
+    assert.equal(value.instrument, 'GAP');
+    assert.equal(value.state, 'aborted');
+  }
+  const valid = makeManifest(provenance, runs);
+  assert.throws(() => serialize({ ...valid, qualification: 'PASS' }), /Invalid/);
+});
+
+test('P4D1-F05 compares opposite roles, exact executed build and ephemeral same-pair proofs', async () => {
+  const make = (state, proof) => ({
+    evaluate: async (_fn, { method }) => (method === 'state' ? state : proof),
+  });
+  const guest = { ...base, role: 'guest' };
+  const options = { sha, executedBundles: [true, true] };
+  const hash = 'b'.repeat(64);
+  const host = make(base, hash);
+  assert.equal(await verifyCurrentPair([host, make(guest, hash)], options), true);
+  for (const [state, proof] of [
+    [base, hash],
+    [{ ...guest, build: 'e'.repeat(40) }, hash],
+    [{ ...guest, usable: false }, hash],
+    [guest, 'c'.repeat(64)],
+    [guest, null],
+  ])
+    assert.equal(await verifyCurrentPair([host, make(state, proof)], options), false);
+});
+
+test('P4D1-F05 unresolved and aborted external evaluation settle within their boundary', async () => {
+  const never = () => new Promise(() => {});
+  await assert.rejects(boundedEvaluation(never, undefined, 5), /unresolved/);
+  const signal = AbortSignal.abort();
+  await assert.rejects(boundedEvaluation(never, signal), /aborted/);
+});
 
 test('schema rejects nested private fields, arbitrary names, nonfinite and status forgery', () => {
   const data = makeManifest(provenance, []);

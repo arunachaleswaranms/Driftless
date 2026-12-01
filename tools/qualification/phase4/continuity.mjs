@@ -7,8 +7,10 @@ export function eventStatus(bounds, start, cutoff) {
 }
 
 export function mediaStatus(event, bounds, window, side) {
+  if (event.uncertain) return 'GAP';
   if (event.kind === 'ratechange' && (side === 1 || event.rate === 1)) return 'outside';
   const status = eventStatus(bounds, window.t0, window.t2);
+  if (event.kind === 'heartbeat_gap' && status !== 'outside') return 'GAP';
   return status === 'inside' ? 'FAIL' : status;
 }
 

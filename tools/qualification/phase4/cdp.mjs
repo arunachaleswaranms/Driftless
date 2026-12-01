@@ -47,7 +47,7 @@ export async function connectDedicatedPair(
         throw new Error('Expected exactly one designated page per endpoint.');
       return matches[0];
     });
-    return { pages, disconnect };
+    return { pages, versions: browsers.map((browser) => browser.version()), disconnect };
   } catch {
     await disconnect();
     throw new Error('Dedicated CDP pair unavailable.');

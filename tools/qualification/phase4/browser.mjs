@@ -36,6 +36,8 @@ export function installObserver(contract) {
   const detach = [];
   let disposed = false;
   let readSequence = 0;
+  let checkHeartbeat;
+  let checkUnresolvedContinuity;
 
   function observeSafely(operation) {
     try {
@@ -399,6 +401,26 @@ export function installObserver(contract) {
     return authorizedBaseline;
   }
 
+  function pristine() {
+    controller ??= getController();
+    return controller.getState().phase === 'idle' && !activeChannel && !armed;
+  }
+
+  async function pairProof(challenge) {
+    const { usable, authenticated, role } = state();
+    if (!usable || !authenticated || !/^[\da-f]{32}$/.test(challenge)) return null;
+    const { sessionId, negotiationId, senderId, recipientId } = channelInfo(activeChannel).outbound;
+    const members = role === 'host' ? [senderId, recipientId] : [recipientId, senderId];
+    const fields = [sessionId, negotiationId, ...members];
+    if (fields.some((value) => typeof value !== 'string' || !value.length || value.length > 64))
+      return null;
+    const proof = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(JSON.stringify([challenge, ...fields])),
+    );
+    return Array.from(new Uint8Array(proof), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
   function arm(window) {
     if (
       armed ||
@@ -444,22 +466,111 @@ export function installObserver(contract) {
       controller.localSync.subscribe(readContinuity),
       controller.localSync.playback.subscribe(readContinuity),
     ];
+    const player = video;
+    const nativeMedia = globalThis.HTMLMediaElement?.prototype;
+    const pending = new Map();
+    const lastWitness = new Map();
+    const record = (kind, first, last = first, rate) => {
+      const observation = stamp(first, last);
+      if (observation) boundedPush(mediaEvents, { kind, rate, ...observation }, 128);
+    };
+    const witnessed = (kind, first, rate) => {
+      const count = pending.get(kind) ?? 0;
+      if (count === 128) observerErrors = Math.min(65535, observerErrors + 1);
+      else pending.set(kind, count + 1);
+      const last = performance.now();
+      const clock = [pageClock, previousClock].find((item) => bounds(first, last, item));
+      lastWitness.set(kind, bounds(first, last, clock));
+      if (kind !== 'ratechange' || rate !== 1) record(kind, first, last, rate);
+    };
+    const wrap = (name, change) => {
+      const native = nativeMedia?.[name];
+      if (typeof native !== 'function' || Object.hasOwn(player, name)) return;
+      Object.defineProperty(player, name, {
+        configurable: true,
+        writable: true,
+        value(...args) {
+          const first = performance.now();
+          const wasPaused = player.paused;
+          const result = Reflect.apply(native, this, args);
+          if (this === player && !disposed && !sealed)
+            observeSafely(() => change(first, wasPaused));
+          return result;
+        },
+      });
+      detach.push(() => Reflect.deleteProperty(player, name));
+    };
+    wrap('pause', (first, wasPaused) => {
+      if (!wasPaused && player.paused) witnessed('pause', first);
+    });
+    wrap('fastSeek', (first) => {
+      if (player.seeking) witnessed('seeking', first);
+    });
+    const wrapSetter = (name, change) => {
+      const field = Object.getOwnPropertyDescriptor(nativeMedia ?? {}, name);
+      if (!field?.get || !field.set || Object.hasOwn(player, name)) return;
+      Object.defineProperty(player, name, {
+        configurable: true,
+        get: field.get,
+        set(value) {
+          const first = performance.now();
+          const before = this === player ? field.get.call(player) : undefined;
+          Reflect.apply(field.set, this, [value]);
+          if (this === player && !disposed && !sealed)
+            observeSafely(() => change(first, before, field.get.call(player)));
+        },
+      });
+      detach.push(() => Reflect.deleteProperty(player, name));
+    };
+    wrapSetter('currentTime', (first) => {
+      if (player.seeking) witnessed('seeking', first);
+    });
+    if (room.role === 'host')
+      wrapSetter('playbackRate', (first, before, after) => {
+        if (before !== after) witnessed('ratechange', first, after);
+      });
+
     const listen = (target, kinds) => {
       for (const kind of kinds) {
-        const receive = () => {
-          if (kind === 'visibilitychange' && document.visibilityState === 'visible') return;
-          const observation = stamp(performance.now());
-          if (!observation) return;
-          boundedPush(
-            mediaEvents,
-            {
-              kind,
-              ...observation,
-              paused: video.paused,
-              rate: video.playbackRate,
-            },
-            128,
-          );
+        const receive = (event) => {
+          if (disposed || sealed || (kind === 'ratechange' && room.role !== 'host')) return;
+          const now = performance.now();
+          const clock = [pageClock, previousClock].find((item) => bounds(now, now, item));
+          const callback = bounds(now, now, clock);
+          const time = event.timeStamp;
+          const sameClock = Number.isFinite(time) && time >= 0 && time <= now + 1;
+          if (event.isTrusted && sameClock && pending.get(kind)) {
+            pending.set(kind, pending.get(kind) - 1);
+            return;
+          }
+          if (callback?.[1] < window.t0) return;
+          // Event.timeStamp identifies creation. A task can create the event
+          // after the transition, so it is not a lower bound for attribution.
+          const adverseState =
+            (kind === 'pause' && player.paused) ||
+            (kind === 'seeking' && player.seeking) ||
+            (kind === 'error' && player.error) ||
+            (kind === 'ended' && player.ended) ||
+            (kind === 'waiting' && player.readyState < 3) ||
+            (kind === 'emptied' && player.readyState === 0) ||
+            (kind === 'ratechange' && player.playbackRate !== 1) ||
+            (kind === 'visibilitychange' && document.visibilityState !== 'visible') ||
+            kind === 'freeze' ||
+            kind === 'pagehide';
+          if (
+            adverseState &&
+            sameClock &&
+            callback?.[0] >= window.t0 &&
+            callback?.[1] <= window.t2
+          ) {
+            record(kind, now, now, player.playbackRate);
+          } else {
+            boundedPush(
+              mediaEvents,
+              { kind, first: now, last: now, clock: null, uncertain: true },
+              128,
+            );
+          }
         };
         target.addEventListener(kind, receive);
         detach.push(() => target.removeEventListener(kind, receive));
@@ -477,27 +588,34 @@ export function installObserver(contract) {
     ]);
     listen(document, ['visibilitychange', 'freeze']);
     listen(globalThis, ['pagehide']);
-    // Capture transient assignments even when two native ratechange events
-    // execute after the player has already returned to 1x.
-    const rate = Object.getOwnPropertyDescriptor(
-      globalThis.HTMLMediaElement?.prototype ?? {},
-      'playbackRate',
-    );
-    if (room.role === 'host' && rate?.get && rate.set && !Object.hasOwn(video, 'playbackRate')) {
-      const player = video;
-      Object.defineProperty(player, 'playbackRate', {
-        configurable: true,
-        get: rate.get,
-        set(value) {
-          rate.set.call(this, value);
-          const observed = rate.get.call(this);
-          if (observed === 1) return;
-          const stampNow = stamp(performance.now());
-          if (stampNow)
-            boundedPush(mediaEvents, { kind: 'ratechange', rate: observed, ...stampNow }, 128);
-        },
-      });
-      detach.push(() => Reflect.deleteProperty(player, 'playbackRate'));
+    checkUnresolvedContinuity = (at) => {
+      // A post-cutoff snapshot cannot prove a pre-cutoff fault. It can expose
+      // an adverse state for which the occurrence is still unobserved.
+      const unresolved = [
+        ['pause', player.paused],
+        ['seeking', player.seeking],
+        ['ended', player.ended],
+        ['error', player.error],
+        ['visibilitychange', document.visibilityState !== 'visible'],
+        ['ratechange', room.role === 'host' && player.playbackRate !== 1],
+      ].some(([kind, state]) => state && !lastWitness.get(kind));
+      if (unresolved)
+        boundedPush(
+          mediaEvents,
+          { kind: 'unresolved_state', first: at, last: at, clock: null, uncertain: true },
+          128,
+        );
+    };
+    if (typeof globalThis.setInterval === 'function') {
+      let last = performance.now();
+      checkHeartbeat = () => {
+        if (disposed || sealed) return;
+        const now = performance.now();
+        if (now - last > 500) record('heartbeat_gap', last, now);
+        last = now;
+      };
+      const timer = setInterval(checkHeartbeat, 100);
+      detach.push(() => clearInterval(timer));
     }
     return Boolean(armed.ready && ownsRun());
   }
@@ -576,6 +694,8 @@ export function installObserver(contract) {
     const clock = [pageClock, previousClock].find((candidate) => bounds(at, at, candidate));
     if (final) {
       if (!armed || !clock || bounds(at, at, clock)[0] < armed.window.t2) return null;
+      checkHeartbeat?.();
+      checkUnresolvedContinuity?.(at);
     } else if (activeChannel) {
       readBuffer(activeChannel);
     }
@@ -624,6 +744,8 @@ export function installObserver(contract) {
     configurable: true,
     value: Object.freeze({
       state,
+      pristine,
+      pairProof,
       baseline,
       arm,
       readClock,

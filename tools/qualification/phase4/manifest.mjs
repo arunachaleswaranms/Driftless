@@ -2,8 +2,10 @@ import { link, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { sha256 } from './provenance.mjs';
-import { aggregate } from './drift.mjs';
-import { ROWS } from './timing.mjs';
+import { aggregate, driftGates } from './drift.mjs';
+import { CADENCE, DRAIN, ROWS, WARMUP } from './timing.mjs';
+import { RETRIEVAL_BUDGET_MS } from './seal.mjs';
+import { thresholds } from '../phase3/metrics.mjs';
 
 const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const number = (value) => Number.isFinite(value) && value >= 0;
@@ -86,6 +88,8 @@ const run = shape({
   completedMs: count,
   drainMs: fixed(5000),
   cutoffMs: count,
+  warmupMs: number,
+  matchKey: hex(64),
   retrievalMs: number,
   elapsedMs: number,
   cleanup: boolean,
@@ -147,12 +151,13 @@ const run = shape({
   anomalies: array(shape({ kind: faults, verdict: fixed('FAIL', 'GAP') }), 128),
 });
 const manifest = shape({
-  format: fixed(1),
+  format: fixed(2),
   classification: fixed('private_same_host_software'),
   qualification: fixed('GAP'),
   instrument: verdict,
   source: hex(40),
   browser: shape({ name: fixed('Chromium', 'Chrome'), version }),
+  acquisition: fixed('launched', 'external_cdp'),
   platform: fixed('darwin', 'linux', 'win32'),
   hashes: shape({
     html: hex(64),
@@ -168,27 +173,129 @@ const manifest = shape({
   runs: array(run, 2),
 });
 
-function instrumentState(runs) {
-  return aggregate(
-    runs
-      .flatMap((r) => [
-        r.social.state,
-        ...(r.continuity.violation ? ['FAIL'] : []),
-        ...r.anomalies.map(({ verdict }) => verdict),
-        r.complete && r.cleanup && r.continuity.complete && r.drift.summary.coveragePercent >= 95
-          ? 'PASS'
-          : 'GAP',
-      ])
-      .concat(runs.length === 2 ? 'PASS' : 'GAP'),
+export function rehearsalKey({ source, browser, acquisition, platform, hashes, fixture }) {
+  const fields = (object) => Object.entries(object).sort(([a], [b]) => a.localeCompare(b));
+  return sha256(
+    JSON.stringify([
+      source,
+      fields(browser),
+      acquisition,
+      platform,
+      fields(hashes),
+      fields(fixture),
+    ]),
   );
+}
+
+const sum = (object) => Object.values(object).reduce((total, value) => total + value, 0);
+
+function privateRun(r, comparison) {
+  const seconds = r.requestedMs / CADENCE;
+  const loaded = r.profile === 'loaded';
+  const { summary, invalidSlots, unaccountedSlots } = r.drift;
+  const { issues, rows, timing } = r.social;
+  const accounted =
+    summary.expectedSamples === seconds &&
+    summary.durationMs === r.requestedMs &&
+    summary.validSamples + summary.rejectedSamples <= seconds &&
+    summary.missingSlots === seconds - summary.validSamples &&
+    summary.coveragePercent === (summary.validSamples / seconds) * 100 &&
+    summary.over750 <= summary.over500 &&
+    summary.over500 <= summary.over250 &&
+    summary.over250 <= summary.validSamples &&
+    summary.maximumConsecutiveOver500 <= summary.over500 &&
+    (!summary.validSamples ||
+      (summary.p50Ms <= summary.p95Ms &&
+        summary.p95Ms <= summary.p99Ms &&
+        summary.p99Ms <= summary.maximumMs)) &&
+    summary.checks.duration === r.requestedMs >= thresholds.durationMs &&
+    summary.checks.coverage === summary.coveragePercent >= thresholds.coveragePercent &&
+    summary.checks.p95 === (summary.p95Ms !== null && summary.p95Ms <= thresholds.p95Ms) &&
+    summary.checks.p99 === (summary.p99Ms !== null && summary.p99Ms <= thresholds.p99Ms) &&
+    summary.checks.maximum ===
+      (summary.maximumMs !== null && summary.maximumMs <= thresholds.maximumMs) &&
+    summary.checks.consecutive ===
+      summary.maximumConsecutiveOver500 <= thresholds.consecutiveOver500 &&
+    ['p50Ms', 'p95Ms', 'p99Ms', 'maximumMs'].every(
+      (name) => (summary[name] !== null) === Boolean(summary.validSamples),
+    );
+  const { duration, ...quality } = driftGates(r, comparison).checks;
+  const windowComplete =
+    Number.isInteger(seconds) &&
+    seconds >= 1 &&
+    seconds <= 120 &&
+    r.complete &&
+    r.completedMs === r.requestedMs &&
+    r.warmupMs >= WARMUP &&
+    r.warmupMs < WARMUP + CADENCE &&
+    r.cutoffMs === r.requestedMs + DRAIN &&
+    r.retrievalMs <= RETRIEVAL_BUDGET_MS &&
+    Math.abs(r.elapsedMs - (r.cutoffMs + r.retrievalMs)) < 0.001;
+  return aggregate([
+    ...Object.values(quality),
+    ...r.anomalies.map((event) => event.verdict),
+    r.cleanup &&
+    windowComplete &&
+    accounted &&
+    !invalidSlots &&
+    !unaccountedSlots &&
+    r.clockMetrics.valid >= 2 &&
+    r.clockMetrics.maxRttMs <= 40 &&
+    r.clockMetrics.maxAgeMs <= 10000 &&
+    r.continuity.complete &&
+    !r.continuity.gaps
+      ? 'PASS'
+      : 'GAP',
+    issues.duplicate || issues.wrongOwner ? 'FAIL' : sum(issues) ? 'GAP' : 'PASS',
+    timing.count === rows.reduce((total, row) => total + row.attempted, 0) ? 'PASS' : 'GAP',
+    ...rows.map((row, i) => {
+      if (row.quotaDropped || row.aggregateRefused || row.interrupted) return 'FAIL';
+      if (
+        row.name !== ROWS[i] ||
+        row.scheduled !== (loaded ? seconds : 0) ||
+        row.scheduled !== row.missed + row.attempted ||
+        row.attempted !== row.rejected + row.handedOff ||
+        sum(row.reasons) !== row.rejected ||
+        sum(row.misses) !== row.missed
+      )
+        return 'GAP';
+      if (sum(issues)) return 'GAP';
+      const floor = seconds === 60 ? 59 : seconds;
+      return row.received === row.handedOff &&
+        row.dispatched === row.received &&
+        (!loaded || row.handedOff >= floor)
+        ? 'PASS'
+        : 'FAIL';
+    }),
+  ]);
+}
+
+function matchedRuns(provenance, runs) {
+  const [unloaded, loaded] = runs;
+  const key = rehearsalKey(provenance);
+  return (
+    unloaded?.profile === 'unloaded' &&
+    loaded?.profile === 'loaded' &&
+    unloaded.requestedMs === loaded.requestedMs &&
+    runs.every((r) => r.matchKey === key)
+  );
+}
+
+function instrumentState(provenance, runs) {
+  const [unloaded, loaded] = runs;
+  const matched = matchedRuns(provenance, runs);
+  return aggregate([
+    matched ? 'PASS' : 'GAP',
+    ...runs.map((r) => privateRun(r, r === loaded && matched ? unloaded : undefined)),
+  ]);
 }
 
 export function serialize(value) {
   if (
     !manifest(value) ||
-    value.instrument !== instrumentState(value.runs) ||
+    value.instrument !== instrumentState(value, value.runs) ||
     (value.state === 'sealed') !==
-      (value.runs.length === 2 && value.runs.every(({ complete }) => complete)) ||
+      (matchedRuns(value, value.runs) && value.runs.every(({ complete }) => complete)) ||
     value.runs.some(
       (r, index) =>
         r.profile !== (index === 0 ? 'unloaded' : 'loaded') ||
@@ -201,12 +308,15 @@ export function serialize(value) {
 
 export function makeManifest(provenance, runs) {
   return {
-    format: 1,
+    ...provenance,
+    format: 2,
     classification: 'private_same_host_software',
     qualification: 'GAP',
-    instrument: instrumentState(runs),
-    ...provenance,
-    state: runs.length === 2 && runs.every(({ complete }) => complete) ? 'sealed' : 'aborted',
+    instrument: instrumentState(provenance, runs),
+    state:
+      matchedRuns(provenance, runs) && runs.every(({ complete }) => complete)
+        ? 'sealed'
+        : 'aborted',
     runs,
   };
 }

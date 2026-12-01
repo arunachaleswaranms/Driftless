@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { installObserver } from './browser.mjs';
-import { bracket, OFFSETS, REACTIONS, timeline } from './timing.mjs';
+import { mediaStatus } from './continuity.mjs';
+import { bracket, collectorInterval, OFFSETS, REACTIONS, timeline } from './timing.mjs';
 
-function fixture() {
+function fixture(heartbeat = false) {
   const bounds = timeline(0, 4);
   const window = new EventTarget();
   let now = 14000;
@@ -32,7 +33,12 @@ function fixture() {
     available: true,
   };
   const authority = { mode: 'paused', active: true, revision: 1 };
-  const video = Object.assign(new EventTarget(), {
+  class Media extends EventTarget {
+    pause() {
+      this.paused = true;
+    }
+  }
+  const video = Object.assign(new Media(), {
     currentSrc: 'blob:fixture',
     paused: true,
     ended: false,
@@ -128,10 +134,12 @@ function fixture() {
     window,
     document,
     RTCDataChannel: Channel,
+    HTMLMediaElement: Media,
     TextEncoder,
     performance: { now: () => now },
     addEventListener() {},
     removeEventListener() {},
+    ...(heartbeat ? { setInterval: () => 1, clearInterval() {} } : {}),
   };
   runInNewContext(
     `(${installObserver.toString()})(${JSON.stringify({ offsets: OFFSETS, reactions: REACTIONS })});`,
@@ -200,7 +208,13 @@ function fixture() {
     changeOwner: () => {
       membership = { ...membership, participantId: 'replaced' };
     },
-    emit: (kind) => video.dispatchEvent(new Event(kind)),
+    pause: () => video.pause(),
+    pauseWithoutCallback: () => Media.prototype.pause.call(video),
+    emit: (kind, at = now) => {
+      const event = new Event(kind);
+      Object.defineProperty(event, 'timeStamp', { value: at });
+      video.dispatchEvent(event);
+    },
   };
 }
 
@@ -339,4 +353,46 @@ test('expired calibration cannot backfill unresolved drain evidence', () => {
   x.receive('CHAT', 5);
   assert.equal(x.observer.seal(), null);
   assert.equal(x.observer.drain().receipts[0].clock, null);
+});
+
+test('a synchronous pause keeps its pre-T1 bracket when the callback follows recalibration', () => {
+  const x = fixture();
+  x.now(17900);
+  x.pause();
+  x.now(18000);
+  const replacement = bracket(14000, 14010, x.observer.readClock(), x.clock);
+  assert.equal(x.observer.acceptClock(replacement), true);
+  x.now(18100);
+  x.emit('pause');
+  const [event] = x.observer.drain().mediaEvents;
+  assert.equal(event.clock, x.clock.a);
+  const bound = collectorInterval(event.first, event.last, x.clock);
+  assert.ok(bound.last < x.bounds.t1);
+  assert.equal(mediaStatus(event, bound, x.bounds, 0), 'FAIL');
+});
+
+test('suspension through T2 and unresolved lifecycle timing prevent healthy continuity', () => {
+  const x = fixture(true);
+  x.now(23050);
+  x.emit('pause', Number.MAX_SAFE_INTEGER);
+  const sealed = x.observer.seal();
+  const classify = (event) =>
+    mediaStatus(event, collectorInterval(event.first, event.last, x.clock), x.bounds, 0);
+  assert.equal(classify(sealed.mediaEvents.find(({ kind }) => kind === 'heartbeat_gap')), 'GAP');
+  assert.equal(classify(sealed.mediaEvents.find(({ kind }) => kind === 'pause')), 'GAP');
+  x.emit('pause');
+  assert.equal(x.observer.seal(), sealed);
+  x.observer.dispose();
+  assert.equal(x.restore(), true);
+});
+
+test('a final adverse state without a delivered event remains GAP', () => {
+  const x = fixture();
+  x.now(22920);
+  x.pauseWithoutCallback();
+  x.now(23050);
+  const sealed = x.observer.seal();
+  const event = sealed.mediaEvents.find(({ kind }) => kind === 'unresolved_state');
+  assert.equal(mediaStatus(event, null, x.bounds, 0), 'GAP');
+  assert.equal(x.observer.seal(), sealed);
 });

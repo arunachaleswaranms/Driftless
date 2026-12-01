@@ -11,13 +11,16 @@ import { DEFAULT_ROOM_TTL_SECONDS, loadConfig } from '../../../services/signalin
 import { RtcConfigIssuer } from '../../../services/signaling/dist/rtcConfig.js';
 import { createSignalingServer } from '../../../services/signaling/dist/server.js';
 import { installObserver } from './browser.mjs';
+import { connectDedicatedPair } from './cdp.mjs';
 import { collect, pageCommand } from './collector.mjs';
-import { makeManifest, writeManifest } from './manifest.mjs';
+import { makeManifest, rehearsalKey, writeManifest } from './manifest.mjs';
+import { launchDedicatedBrowsers } from './private-browsers.mjs';
 import { sha256, treeDigest, verifyExecuted, webArtifacts } from './provenance.mjs';
 import { OFFSETS, REACTIONS } from './timing.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '');
-const [fixture, output, secondsText = '60', browserName = 'Chromium'] = process.argv.slice(2);
+const [fixture, output, secondsText = '60', browserName = 'Chromium', mode = 'launched'] =
+  process.argv.slice(2);
 const seconds = Number(secondsText);
 if (
   !fixture ||
@@ -25,9 +28,13 @@ if (
   !Number.isInteger(seconds) ||
   seconds < 1 ||
   seconds > 120 ||
-  !['Chromium', 'Chrome'].includes(browserName)
+  !['Chromium', 'Chrome'].includes(browserName) ||
+  !['launched', 'external_cdp'].includes(mode) ||
+  (mode === 'external_cdp' && browserName !== 'Chromium')
 )
-  throw new Error('Usage: rehearse.mjs FIXTURE OUTPUT [SECONDS:1–120] [Chromium|Chrome]');
+  throw new Error(
+    'Usage: rehearse.mjs FIXTURE OUTPUT [SECONDS:1–120] [Chromium|Chrome] [launched|external_cdp]',
+  );
 
 const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const web = join(root, 'apps/web');
@@ -55,6 +62,7 @@ const media = await readFile(fixture);
 assert.equal(media.byteLength, 11976311);
 const mediaHash = sha256(media);
 assert.equal(mediaHash, '9947f859790ba110f37f0a02909d0fadaa99885fcda6bfa36c1f0a3c72853a67');
+const signalingDistribution = await treeDigest(join(root, 'services/signaling/dist'));
 
 const origin = 'http://127.0.0.1:4193';
 const settings = loadConfig({ NODE_ENV: 'development', SIGNALING_ALLOWED_ORIGINS: origin });
@@ -77,6 +85,25 @@ let browserVersion;
 const runs = [];
 let failure;
 let stage = 'server';
+
+function provenance() {
+  return {
+    source: sha,
+    browser: { name: browserName, version: browserVersion },
+    acquisition: mode,
+    platform: process.platform,
+    hashes: {
+      html: artifacts.html,
+      executedBundle: artifacts.bundle,
+      servedWorker: artifacts.worker,
+      webDistribution: artifacts.dist,
+      signalingDistribution,
+      toolSources,
+      observer: sha256(installObserver.toString()),
+    },
+    fixture: { sha256: mediaHash, bytes: media.byteLength, seconds: 2100 },
+  };
+}
 
 const body = (page) => page.getByRole('region', { name: 'Local Sync setup' });
 async function cleanupPage(page) {
@@ -110,23 +137,33 @@ async function cleanupPage(page) {
   }
 }
 async function setup(host, guest) {
+  stage += '_create';
   await host.getByRole('button', { name: 'Create room', exact: true }).click();
   const invite = host.getByRole('group', { name: 'Invite' });
   const id = await invite.locator('dt:text-is("Room ID") + dd code').textContent();
   const toggle = invite.getByRole('button', { name: 'Show invite secret' });
   await toggle.click();
+  stage = stage.replace(/_create$/, '_join');
   const secret = await invite.locator('dt:text-is("Invite secret") + dd code').textContent();
   await toggle.click();
   await guest.getByLabel('Room ID', { exact: true }).fill(id);
   await guest.getByLabel('Invite secret', { exact: true }).fill(secret);
   await guest.getByRole('button', { name: 'Join room', exact: true }).click();
+  stage = stage.replace(/_join$/, '_connection_and_media');
   for (const p of [host, guest]) {
     await expect(p.getByRole('status', { name: 'Room connection status' })).toHaveText(
       'Connected to the other participant.',
       { timeout: 20000 },
     );
-    await p.locator('input[type=file]').setInputFiles(fixture);
+    await p
+      .locator('input[type=file]')
+      .setInputFiles(
+        mode === 'external_cdp'
+          ? { name: 'private-qualification.mp4', mimeType: 'video/mp4', buffer: media }
+          : fixture,
+      );
   }
+  stage = stage.replace(/_connection_and_media$/, '_ready');
   for (const p of [host, guest]) {
     await expect(body(p).getByRole('button', { name: "I'm ready", exact: true })).toBeEnabled({
       timeout: 60000,
@@ -136,6 +173,7 @@ async function setup(host, guest) {
   for (const p of [host, guest])
     await expect.poll(() => pageCommand(p, 'baseline'), { timeout: 15000 }).toBe(true);
   await body(host).getByRole('button', { name: 'Play', exact: true }).click();
+  stage = stage.replace(/_ready$/, '_play');
   for (const p of [host, guest])
     await expect.poll(() => p.locator('video').evaluate((video) => video.paused)).toBe(false);
   return performance.now();
@@ -181,21 +219,40 @@ try {
     const browsers = [];
     const pages = [];
     const executedBundles = [];
+    const installed = [];
     const unexpected = { page: 0, request: 0, socket: 0, data: 0, storage: 0 };
+    const owner = new AbortController();
+    const signal = AbortSignal.any([cancellation.signal, owner.signal]);
+    let external;
+    let attachment;
+    let result;
+    let matchKey;
+    let cleaned = false;
+    let detached = mode === 'launched';
     try {
+      if (mode === 'external_cdp') {
+        const candidate = origin + '/';
+        external = await launchDedicatedBrowsers(candidate);
+        attachment = await connectDedicatedPair(external.endpoints, [candidate, candidate]);
+        pages.push(...attachment.pages);
+        assert.equal(attachment.versions[0], attachment.versions[1]);
+        browserVersion = attachment.versions[0];
+      }
       for (let side = 0; side < 2; side++) {
-        const browser = await chromium.launch({
-          channel: browserName === 'Chrome' ? 'chrome' : 'chromium',
-          // Keep the instrument's SIGINT/SIGTERM handler in charge of cleanup
-          // and writing an aborted evidence record.
-          handleSIGINT: false,
-          handleSIGTERM: false,
-        });
-        browsers.push(browser);
-        browserVersion = browser.version();
-        const context = await browser.newContext();
-        const page = await context.newPage();
-        pages.push(page);
+        if (mode === 'launched') {
+          const browser = await chromium.launch({
+            channel: browserName === 'Chrome' ? 'chrome' : 'chromium',
+            handleSIGINT: false,
+            handleSIGTERM: false,
+          });
+          browsers.push(browser);
+          if (browserVersion && browserVersion !== browser.version())
+            throw new Error('Browser identity changed between profiles.');
+          browserVersion = browser.version();
+          const context = await browser.newContext();
+          pages.push(await context.newPage());
+        }
+        const page = pages[side];
         page.on('pageerror', () => unexpected.page++);
         page.on('request', (request) => {
           const allowed =
@@ -218,32 +275,31 @@ try {
             });
           }
         });
+        stage = profile + '_artifact';
         executedBundles.push(await verifyExecuted(page, origin, artifacts));
+        stage = profile + '_observer';
         await page.evaluate(installObserver, { offsets: OFFSETS, reactions: REACTIONS });
-        await pageCommand(page, 'state');
+        installed.push(page);
+        if (!(await pageCommand(page, 'pristine'))) throw new Error('Observer installed too late.');
+        page.on('close', () => owner.abort());
+        page.on('crash', () => owner.abort());
+        page.on('framenavigated', (frame) => {
+          if (frame === page.mainFrame()) owner.abort();
+        });
       }
+      matchKey = rehearsalKey(provenance());
       stage = profile + '_room';
       const pairedAt = await setup(...pages);
       stage = profile + '_measure';
-      const result = await collect(pages, {
+      result = await collect(pages, {
         sha,
         profile,
         seconds,
         pairedAt,
         executedBundles,
-        signal: cancellation.signal,
+        signal,
       });
       stage = profile + '_isolation';
-      const cleaned = (await Promise.all(pages.map(cleanupPage))).every(Boolean);
-      if (!cleaned) unexpected.storage++;
-      runs.push({
-        ...result,
-        cleanup: cleaned && Object.values(unexpected).every((value) => !value),
-      });
-      if (Object.values(unexpected).some(Boolean)) {
-        console.error('Private isolation counters', JSON.stringify(unexpected));
-        throw new Error('Unexpected private page outcome.');
-      }
       console.log(
         profile,
         JSON.stringify({
@@ -256,7 +312,26 @@ try {
         }),
       );
     } finally {
+      cleaned =
+        installed.length === 2 && (await Promise.all(installed.map(cleanupPage))).every(Boolean);
+      if (installed.length !== 2) await Promise.all(installed.map(cleanupPage));
+      if (attachment) {
+        const disconnect = await attachment.disconnect();
+        detached =
+          disconnect.every((entry) => entry.status === 'fulfilled') && (await external.survived());
+      }
+      if (result)
+        runs.push({
+          ...result,
+          matchKey,
+          cleanup: cleaned && detached && Object.values(unexpected).every((value) => !value),
+        });
+      await external?.close();
       await Promise.allSettled(browsers.map((browser) => browser.close()));
+    }
+    if (!cleaned || !detached || Object.values(unexpected).some(Boolean)) {
+      console.error('Private isolation counters', JSON.stringify(unexpected));
+      throw new Error('Unexpected private page outcome.');
     }
   }
 } catch {
@@ -274,24 +349,12 @@ if (browserVersion) {
   verifySource();
   if (toolSources !== (await treeDigest(toolRoot, executable)))
     throw new Error('Qualification tool sources changed during measurement.');
-  const manifest = makeManifest(
-    {
-      source: sha,
-      browser: { name: browserName, version: browserVersion },
-      platform: process.platform,
-      hashes: {
-        html: artifacts.html,
-        executedBundle: artifacts.bundle,
-        servedWorker: artifacts.worker,
-        webDistribution: artifacts.dist,
-        signalingDistribution: await treeDigest(join(root, 'services/signaling/dist')),
-        toolSources,
-        observer: sha256(installObserver.toString()),
-      },
-      fixture: { sha256: mediaHash, bytes: media.byteLength, seconds: 2100 },
-    },
-    runs,
-  );
+  if (
+    artifacts.dist !== (await treeDigest(join(web, 'dist'))) ||
+    signalingDistribution !== (await treeDigest(join(root, 'services/signaling/dist')))
+  )
+    throw new Error('Private application build changed during measurement.');
+  const manifest = makeManifest(provenance(), runs);
   console.log(JSON.stringify(await writeManifest(output, manifest, root)));
   if (manifest.instrument !== 'PASS') process.exitCode = 1;
 }

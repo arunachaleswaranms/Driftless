@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { randomBytes } from 'node:crypto';
 import { accounting } from './accounting.mjs';
 import { samplePair, scoreSamples } from './drift.mjs';
 import { readiness } from './readiness.mjs';
@@ -23,6 +24,46 @@ export const pageCommand = (page, method, args = []) =>
 
 const WORKLOAD_RTT = 40;
 const REFRESH = 8000;
+
+export async function verifyCurrentPair(pages, { sha, executedBundles, signal }) {
+  const snapshots = await boundedEvaluation(
+    () => Promise.all(pages.map((page) => pageCommand(page, 'state'))),
+    signal,
+  );
+  if (
+    readiness(
+      snapshots.map((state, side) => ({
+        ...state,
+        executedBundle: executedBundles[side],
+      })),
+      sha,
+    ) !== 'ready'
+  )
+    return false;
+  const challenge = randomBytes(16).toString('hex');
+  const [host, guest] = await boundedEvaluation(
+    () => Promise.all(pages.map((page) => pageCommand(page, 'pairProof', [challenge]))),
+    signal,
+  );
+  return typeof host === 'string' && /^[\da-f]{64}$/.test(host) && host === guest;
+}
+
+export async function boundedEvaluation(read, signal, budget = 2000) {
+  let timeout;
+  let abort;
+  try {
+    if (signal?.aborted) throw new Error('Qualification evaluation aborted.');
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Qualification evaluation unresolved.')), budget);
+      abort = () => reject(new Error('Qualification evaluation aborted.'));
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+    return await Promise.race([Promise.resolve().then(read), deadline]);
+  } finally {
+    clearTimeout(timeout);
+    if (abort) signal?.removeEventListener('abort', abort);
+  }
+}
 
 export async function collect(pages, { sha, seconds, profile, pairedAt, executedBundles, signal }) {
   const window = timeline(pairedAt, seconds);
@@ -262,21 +303,18 @@ export async function collect(pages, { sha, seconds, profile, pairedAt, executed
   }
 
   try {
-    await Promise.all(pages.map((_page, side) => calibrate(side)));
-    const armed = await Promise.all(pages.map((p) => pageCommand(p, 'arm', [window])));
+    await boundedEvaluation(() => Promise.all(pages.map((_page, side) => calibrate(side))), active);
+    const armed = await boundedEvaluation(
+      () => Promise.all(pages.map((p) => pageCommand(p, 'arm', [window]))),
+      active,
+    );
     if (armed.some((value) => value !== true)) throw new Error('Unable to arm observers.');
     const observations = observe();
     void observations.catch(() => {
       if (!closed) continuity.gaps++;
     });
     await waitUntil(window.t0, active);
-    const snapshots = await Promise.all(pages.map((p) => pageCommand(p, 'state')));
-    steadyStarted =
-      !active.aborted &&
-      readiness(
-        snapshots.map((state, side) => ({ ...state, executedBundle: executedBundles[side] })),
-        sha,
-      ) === 'ready';
+    steadyStarted = await verifyCurrentPair(pages, { sha, executedBundles, signal: active });
     if (!steadyStarted) throw new Error('Qualification pages failed the steady preflight.');
     const workers = [workload(), sampleLoop()];
     // Ensure unexpected worker faults are recorded without extending the cutoff.
@@ -332,6 +370,7 @@ export async function collect(pages, { sha, seconds, profile, pairedAt, executed
       completedMs: complete ? window.t1 - window.t0 : 0,
       drainMs: window.t2 - window.t1,
       cutoffMs: window.t2 - window.t0,
+      warmupMs: window.t0 - pairedAt,
       retrievalMs: Math.max(0, observedAt - window.t2),
       elapsedMs: Math.max(0, observedAt - window.t0),
       drift,

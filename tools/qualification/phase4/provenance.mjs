@@ -57,6 +57,9 @@ export async function verifyExecuted(page, origin, artifacts) {
       if (url === origin + artifacts.entry && parsed.length < 2) parsed.push(scriptId);
     });
     await session.send('Debugger.enable');
+    // CDP reports scripts already loaded in the designated document at enable.
+    // The following navigation supplies the response and a fresh script owner.
+    parsed.length = 0;
     const response = await page.goto(origin);
     if (!response || sha256(await response.body()) !== artifacts.html)
       throw new Error('Executed HTML identity mismatch.');

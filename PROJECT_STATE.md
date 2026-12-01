@@ -71,7 +71,7 @@ Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software
 
 ### Phase 4D.1 qualification readiness
 
-**RECOVERY IMPLEMENTED / LOCAL READINESS VERIFIED / INDEPENDENT REVIEW PENDING.** Phase 4D.1 retains the local P4C-N01 adapter and addresses receiver attribution, continuity and fixed T2 sealing. The cross-spawn 7.1.0 lockfile resolution removed the new critical development finding. Trusted ingress is **NOT PROVISIONED / NOT VERIFIED**. Phase 4D.2, 4D.3 and 4D.4 are **NOT STARTED**. P4-QUAL-01 remains pending, P4-PHY-01 through P4-PHY-04 remain GAP and P4-PHY-05 is optional and unexecuted. [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Ingress plan](docs/PHASE4D_INGRESS_READINESS_PLAN.md) · [Recovery evidence](docs/evidence/phase4d/2026-12-01-instrumentation-recovery.md)
+**FINAL INSTRUMENTATION HARDENING / LOCAL READINESS VERIFIED / INDEPENDENT RE-REVIEW PENDING.** The independent review closed P4D1-F01, P4D1-F02 and P4D1-F04. P4C-N01 was independently accepted within the current-candidate compatibility adapter scope. The final correction targets F03 delayed continuity, F05 combined external CDP measurement and F06 fail-closed private readiness. Trusted ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4D.2, 4D.3 and 4D.4 are **NOT STARTED**. P4-QUAL-01 remains pending, P4-PHY-01 through P4-PHY-04 remain GAP and P4-PHY-05 is optional and unexecuted. [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
 
 ### Recorded software baseline
 
@@ -583,7 +583,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently review the exact Phase 4D.1 recovery candidate, including dependency security and measurement integrity. Begin Phase 4D.2 trusted ingress only after independent Phase 4D.1 acceptance and separate operator authorization.
+Independently re-review the exact Phase 4D.1 hardening candidate, including delayed continuity attribution, combined external CDP measurement and the private readiness verdict. Begin Phase 4D.2 trusted ingress only after independent Phase 4D.1 acceptance and separate operator authorization.
 
 ## Decisions That Must Not Be Accidentally Reverted
 

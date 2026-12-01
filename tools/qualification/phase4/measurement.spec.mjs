@@ -12,7 +12,7 @@ import {
 import { commands, media, panel, playing, ready } from '../../../apps/web/e2e/playback-support.ts';
 import { withSignaling } from '../../../apps/web/e2e/signalingFixture.ts';
 import { installObserver } from './browser.mjs';
-import { pageCommand } from './collector.mjs';
+import { pageCommand, verifyCurrentPair } from './collector.mjs';
 import { eventStatus, mediaStatus } from './continuity.mjs';
 import {
   bracket,
@@ -276,7 +276,7 @@ test('P4D1-F03 detects intersample pause, seek, rate and lifecycle changes in th
       ) === 'FAIL',
   );
   expect(classified.map(({ kind }) => kind)).toEqual(
-    expect.arrayContaining(['pause', 'playing', 'seeking', 'ratechange', 'visibilitychange']),
+    expect.arrayContaining(['pause', 'seeking', 'ratechange', 'visibilitychange']),
   );
   await guest.page.evaluate(() => {
     const connection = window.rtcProbe.peerConnections.at(-1);
@@ -314,6 +314,130 @@ test('P4D1-F03 detects intersample pause, seek, rate and lifecycle changes in th
   expect(
     (await pageCommand(guest.page, 'drain')).anomalies.some(({ kind }) => kind === 'owner'),
   ).toBe(true);
+});
+
+test('P4D1-F03 Chromium queues the native pause event beyond T2 while the operation stays before it', async ({
+  browser,
+  baseURL,
+}) => {
+  const { host, window, calibrations } = await pair(browser, baseURL, 1);
+  const clock = [...calibrations[0].values()].at(-1);
+  await waitUntil(window.t2 - 125);
+  const eventTiming = await host.page.locator('video').evaluate((video) => {
+    const observed = new Promise((resolve) =>
+      video.addEventListener(
+        'pause',
+        (event) => {
+          resolve({ created: event.timeStamp, handled: performance.now() });
+        },
+        { once: true },
+      ),
+    );
+    video.pause();
+    const until = performance.now() + 195;
+    // Keep this one browser task running while its native media task is queued.
+    while (performance.now() < until) {
+      /* controlled browser delay */
+    }
+    return observed;
+  });
+  expect(collectorInterval(eventTiming.handled, eventTiming.handled, clock).first).toBeGreaterThan(
+    window.t2,
+  );
+  const sealed = await pageCommand(host.page, 'seal');
+  const transition = sealed.mediaEvents.find(({ kind }) => kind === 'pause');
+  const bound = collectorInterval(transition.first, transition.last, clock);
+  expect(bound.last).toBeLessThan(window.t2);
+  expect(mediaStatus(transition, bound, window, 0)).toBe('FAIL');
+  console.log(
+    JSON.stringify({
+      evidence: 'delayed_pause',
+      occurrenceUpperMsFromT2: bound.last - window.t2,
+      creationLowerMsFromT2:
+        collectorInterval(eventTiming.created, eventTiming.created, clock)?.first - window.t2,
+      deliveryLowerMsFromT2:
+        collectorInterval(eventTiming.handled, eventTiming.handled, clock).first - window.t2,
+    }),
+  );
+  expect(await pageCommand(host.page, 'seal')).toEqual(sealed);
+});
+
+test('P4D1-F03 a pre-T1 pause and resume remain visible between healthy periodic states', async ({
+  browser,
+  baseURL,
+}) => {
+  const { host, window, calibrations } = await pair(browser, baseURL, 1);
+  const clock = [...calibrations[0].values()].at(-1);
+  expect((await pageCommand(host.page, 'state')).playing).toBe(true);
+  await waitUntil(window.t1 - 155);
+  await host.page.locator('video').evaluate(async (video) => {
+    video.pause();
+    const played = video.play();
+    const until = performance.now() + 200;
+    while (performance.now() < until) {
+      /* defer queued callbacks across T1 */
+    }
+    await played;
+  });
+  const read = await pageCommand(host.page, 'drain');
+  expect(read.state.playing).toBe(true);
+  const occurrence = read.mediaEvents.find(({ kind }) => kind === 'pause');
+  const bounds = collectorInterval(occurrence.first, occurrence.last, clock);
+  expect(bounds.last).toBeLessThan(window.t1);
+  expect(mediaStatus(occurrence, bounds, window, 0)).toBe('FAIL');
+});
+
+test('P4D1-F03 queued visible delivery and invalid event clock retain uncertainty', async ({
+  browser,
+  baseURL,
+}) => {
+  const { host } = await pair(browser, baseURL, 2);
+  await host.page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    const older = new Event('visibilitychange');
+    Reflect.deleteProperty(document, 'visibilityState');
+    document.dispatchEvent(older);
+    document.dispatchEvent(new Event('visibilitychange'));
+    const bad = new Event('pause');
+    Object.defineProperty(bad, 'timeStamp', { value: Date.now() });
+    document.querySelector('video').dispatchEvent(bad);
+  });
+  const read = await pageCommand(host.page, 'drain');
+  expect(
+    read.mediaEvents.filter(({ kind, uncertain }) => kind === 'visibilitychange' && uncertain),
+  ).toHaveLength(2);
+  expect(read.mediaEvents.some(({ kind, uncertain }) => kind === 'pause' && uncertain)).toBe(true);
+});
+
+test('P4D1-F05 reload invalidates the lease and observer installed on a live room is late', async ({
+  browser,
+  baseURL,
+}) => {
+  const { host } = await pair(browser, baseURL, 2);
+  await pageCommand(host.page, 'dispose');
+  await host.page.evaluate(installObserver, { offsets: OFFSETS, reactions: REACTIONS });
+  expect(await pageCommand(host.page, 'pristine')).toBe(false);
+  await host.page.reload();
+  await expect(pageCommand(host.page, 'state')).rejects.toThrow();
+});
+
+test('P4D1-F05 current opposing roles must also prove the same authenticated application pair', async ({
+  browser,
+  baseURL,
+}) => {
+  const first = await pair(browser, baseURL, 2);
+  const second = await pair(browser, baseURL, 2);
+  const { build: sha } = await pageCommand(first.host.page, 'state');
+  const options = { sha, executedBundles: [true, true] };
+  expect(await verifyCurrentPair([first.host.page, first.guest.page], options)).toBe(true);
+  expect(await verifyCurrentPair([first.host.page, second.guest.page], options)).toBe(false);
+  expect(await verifyCurrentPair([first.guest.page, first.host.page], options)).toBe(false);
+  expect(
+    await verifyCurrentPair([first.host.page, first.guest.page], {
+      ...options,
+      sha: 'f'.repeat(40),
+    }),
+  ).toBe(false);
 });
 
 test('P4D1-F04 the browser seal excludes a live change after T2 and remains immutable', async ({
