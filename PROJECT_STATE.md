@@ -67,11 +67,11 @@ The browser and service use strict protocol v2 at `/v2/signaling`. The retired v
 
 The room view presents signaling and peer recovery separately. It uses the current typed social intents for chat and reactions and keeps Local Sync authority in its existing controller. The fixed 24-field diagnostic export uses explicit, generation-fenced copy. See the [implementation record](docs/PHASE4C_IMPLEMENTATION.md) and [local evidence](docs/evidence/phase4c/2026-12-01-local-verification.md).
 
-Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software requirements. The correction settles reaction expiry before visual publication and prevents stale announcements from returning after RTC interruption. **P4C-N01** is non-blocking and deferred to separately authorized Phase 4D qualification integration. Phase 4A accepted 18/18, Phase 4B accepted 15/15 and Phase 4C accepted 9/9, for **42 of 47 mandatory Phase 4 requirements independently accepted**. P4A-F01 and P4B-F01 are closed. ADR-0008 and ADR-0009 are accepted. [Independent approval](docs/evidence/phase4c/2026-12-01-independent-approval.md) · [Correction evidence](docs/evidence/phase4c/2026-12-01-p4c-f01-correction.md)
+Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software requirements. The correction settles reaction expiry before visual publication and prevents stale announcements from returning after RTC interruption. **P4C-N01** closed in Phase 4D.1 with acceptance of the current-candidate compatibility adapter. Phase 4A closed at 18/18, Phase 4B at 15/15 and Phase 4C at 9/9, for **42 of 47 mandatory Phase 4 requirements independently accepted**. P4A-F01 and P4B-F01 are closed. ADR-0008 and ADR-0009 are accepted. [Phase 4C approval](docs/evidence/phase4c/2026-12-01-independent-approval.md) · [Correction evidence](docs/evidence/phase4c/2026-12-01-p4c-f01-correction.md)
 
 ### Phase 4D.1 qualification readiness
 
-**FINAL INSTRUMENTATION HARDENING / LOCAL READINESS VERIFIED / INDEPENDENT RE-REVIEW PENDING.** The independent review closed P4D1-F01, P4D1-F02 and P4D1-F04. P4C-N01 was independently accepted within the current-candidate compatibility adapter scope. The final correction targets F03 delayed continuity, F05 combined external CDP measurement and F06 fail-closed private readiness. Trusted ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4D.2, 4D.3 and 4D.4 are **NOT STARTED**. P4-QUAL-01 remains pending, P4-PHY-01 through P4-PHY-04 remain GAP and P4-PHY-05 is optional and unexecuted. [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
+**PHASE 4D.1 — CLOSED / INDEPENDENT QUALIFICATION INSTRUMENTATION READINESS REVIEW PASS.** The 1 December 2026 independent review accepted private instrumentation readiness on `d8a8597a3b19ccc4a06374cfbd88e70f4f62bc57`, closed **P4D1-F01 through F06** and closed **P4C-N01**. The trusted ingress readiness plan was **ACCEPTED AS PLANNING ONLY**. Trusted public ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory requirements accepted. Phases 4D.2, 4D.3, 4D.4, 5 and 6 are **NOT STARTED**. P4-QUAL-01 is **PENDING FINAL INTEGRATED QUALIFICATION**. P4-PHY-01 through P4-PHY-04 are **NOT EXECUTED / GAP**. P4-PHY-05 is **NOT EXECUTED / OPTIONAL**. [Independent approval](docs/evidence/phase4d/2026-12-01-independent-instrumentation-approval.md) · [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
 
 ### Recorded software baseline
 
@@ -463,8 +463,8 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Remaining Work
 
-- Phase 4C software review is closed. Independent GitHub verification of the documentation-only closure commit is the next gate.
-- Phase 4D.1 recovery is in progress. Later checkpoints require independent acceptance, separate authorization, an exact integrated candidate, trusted public TLS ingress, verified deployed source attribution, deployment-specific Unix socket isolation and ACL evidence, and authorized USB ADB/CDP instrumentation. See the [remaining qualification gates](docs/PHASE4D_QUALIFICATION_READINESS.md#remaining-gates-and-independent-review).
+- Phase 4D.1 private instrumentation readiness is independently accepted. Independent GitHub verification of this documentation-only closure commit is the next gate.
+- Later checkpoints require separate authorization, an exact integrated candidate, trusted public TLS ingress, verified deployed source attribution, deployment-specific Unix socket isolation and ACL evidence, and authorized USB ADB/CDP instrumentation. See the [remaining qualification gates](docs/PHASE4D_QUALIFICATION_READINESS.md#remaining-gates-and-independent-review).
 - Media transfer and Progressive Watch production implementation remain not started.
 
 ## Evidence Classification Policy
@@ -583,7 +583,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently re-review the exact Phase 4D.1 hardening candidate, including delayed continuity attribution, combined external CDP measurement and the private readiness verdict. Begin Phase 4D.2 trusted ingress only after independent Phase 4D.1 acceptance and separate operator authorization.
+Independently verify the Phase 4D.1 documentation-only closure commit. After successful verification and separate authorization, proceed to Phase 4D.2 trusted ingress implementation and private security verification. Public provisioning and deployment require explicit operator authorization.
 
 ## Decisions That Must Not Be Accidentally Reverted
 

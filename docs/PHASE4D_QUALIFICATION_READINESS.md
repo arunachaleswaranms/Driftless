@@ -1,23 +1,23 @@
 # Phase 4D.1 qualification readiness
 
-**PHASE 4D.1 FINAL INSTRUMENTATION HARDENING / LOCAL READINESS VERIFIED / INDEPENDENT RE-REVIEW PENDING**
+**PHASE 4D.1 — CLOSED / INDEPENDENT QUALIFICATION INSTRUMENTATION READINESS REVIEW PASS**
 
-The recovery preserves the blocked implementation and addresses four review findings. The lockfile pins the existing ESLint transitive dependency cross-spawn to 7.1.0. Receiver attribution, continuity and the fixed T2 cutoff are exercised with the ordinary production build and private software fixtures. The recovery record attributes the local results and their limits. [Original verification](evidence/phase4d/2026-12-01-instrumentation-verification.md) · [Recovery evidence](evidence/phase4d/2026-12-01-instrumentation-recovery.md)
+The 1 December 2026 independent review accepted private qualification instrumentation readiness on `d8a8597a3b19ccc4a06374cfbd88e70f4f62bc57` and closed **P4D1-F01 through F06** and **P4C-N01**. The accepted scope covers the dependency remediation, receiver disposition attribution, delayed continuity, fixed T2 cutoff, combined private external CDP measurement and derived private readiness verdict. The local recovery and hardening records retain their original evidence and review status at publication. [Independent approval](evidence/phase4d/2026-12-01-independent-instrumentation-approval.md) · [Original verification](evidence/phase4d/2026-12-01-instrumentation-verification.md) · [Recovery evidence](evidence/phase4d/2026-12-01-instrumentation-recovery.md) · [Final hardening evidence](evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
 
-The independent review verified publication of the recovery candidate and closed P4D1-F01, P4D1-F02 and P4D1-F04. P4C-N01 was accepted within the current-candidate compatibility adapter scope. The trusted ingress plan was accepted as planning only. This narrow correction addresses the remaining F03 delayed continuity attribution, F05 combined external CDP path, and F06 private readiness verdict. All three dispositions await independent re-review. [Final hardening evidence](evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
+**TRUSTED INGRESS READINESS PLAN — ACCEPTED AS PLANNING ONLY.** Implementation feasibility gaps remain for Phase 4D.2 trusted ingress implementation and private security verification. Public provisioning and deployment require explicit operator authorization. [Trusted ingress plan](PHASE4D_INGRESS_READINESS_PLAN.md)
 
 ## Baseline and scope
 
 - Existing branch `phase/4-room-reliability-ux`, baseline `9bb63ebe6a5acd7870b62ee381fafa30cb1d8e66`, tree `dd7bfe57cabfebe6f4831a3fb34501d1a84b8a89`, 343 tracked blobs. Sole parent `cc7b9aae86a946b2ecffba845de89528a08f5a91`, tree `e1ecc6ea8b29225daf4a95485a5181429282cf01`.
 - Accepted ancestry includes Phase 4C application `6328f93c63fc3af05d373cc51890334629453810`, Phase 4B closure `a278181f754d6dafadb43664b7dbab0459674b47` and Phase 4A closure `20fe6a3cdfcc058d33268b3c3668d2a3abbbf67f`. The 4C closure delta is documentation.
 - The 16 architecture decisions and 48 acceptance rows remain frozen. Architecture blob `3509bc840296aa733ad6db1c8aa6020569b9875a`, SHA-256 `84c2b30a12b649240560fe79d5ca398f9decfcfe01d113cdd8baaf4e2cbe3461`. AC-4A-001, ADR-0008 and ADR-0009 remain accepted. [Frozen design](PHASE4_DESIGN.md)
-- 18/18 Phase 4A, 15/15 Phase 4B and 9/9 Phase 4C mandatory software requirements remain independently accepted, totaling 42 of 47. P4A-F01, P4B-F01 and P4C-F01 remain closed. [4A approval](evidence/phase4a/2026-11-30-independent-approval.md) · [4B approval](evidence/phase4b/2026-11-30-independent-approval.md) · [4C approval](evidence/phase4c/2026-12-01-independent-approval.md)
+- Phase 4A closed at 18/18, Phase 4B at 15/15 and Phase 4C at 9/9. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory software and qualification requirements accepted. P4A-F01, P4B-F01 and P4C-F01 remain closed. [4A approval](evidence/phase4a/2026-11-30-independent-approval.md) · [4B approval](evidence/phase4b/2026-11-30-independent-approval.md) · [4C approval](evidence/phase4c/2026-12-01-independent-approval.md)
 
 ## P4C-N01
 
-**INDEPENDENTLY ACCEPTED WITHIN THE CURRENT-CANDIDATE COMPATIBILITY ADAPTER SCOPE.**
+**P4C-N01 — CLOSED / CURRENT-CANDIDATE COMPATIBILITY ADAPTER ACCEPTED**
 
-The historical wrapper expects `Peer data channel is connected.`. The current room shows `Connected to the other participant.`. The separate Phase 4 adapter verifies the exact build and evaluated browser script, one player and foreground page per role, current room membership, peer context, a completed strict v2 handshake, open ordered and reliable control channel, matched independent local files, both explicit Ready steps, the paused revision-1 baseline and host Play with both videos playing. It recognizes the UI's separate signaling-only recovery status through an explicit option outside steady-run acceptance. A fresh peer requires a current Ready and playback owner. The deterministic cases reject obsolete wording, half-open connection, handshaking without authentication, interruption, stale ownership, build/version mismatch, ambiguous pages and invalid media. [Adapter](../tools/qualification/phase4/readiness.mjs) · [Private rehearsal](../tools/qualification/phase4/rehearse.mjs)
+The unchanged historical wrapper expects `Peer data channel is connected.`. The current room shows `Connected to the other participant.`. The separate Phase 4 adapter verifies the exact build and evaluated browser script, one player and foreground page per role, current room membership, peer context, a completed strict v2 handshake, open ordered and reliable control channel, matched independent local files, both explicit Ready steps, the paused revision-1 baseline and host Play with both videos playing. It recognizes the UI's separate signaling-only recovery status through an explicit option outside steady-run acceptance. A fresh peer requires a current Ready and playback owner. The deterministic cases reject obsolete wording, half-open connection, handshaking without authentication, interruption, stale ownership, build/version mismatch, ambiguous pages and invalid media. [Adapter](../tools/qualification/phase4/readiness.mjs) · [Private rehearsal](../tools/qualification/phase4/rehearse.mjs)
 
 ## Observation and measurement design
 
@@ -91,10 +91,17 @@ The prior physical record used USB ADB/CDP on Android 16 and Mac Wi-Fi, direct U
 
 ## Remaining gates and independent review
 
-| Row                         | State                                  |
-| --------------------------- | -------------------------------------- |
-| P4-QUAL-01                  | Pending final integrated qualification |
-| P4-PHY-01 through P4-PHY-04 | Not executed / GAP                     |
-| P4-PHY-05                   | Not executed / optional                |
+| Row        | State                                  |
+| ---------- | -------------------------------------- |
+| P4-QUAL-01 | PENDING FINAL INTEGRATED QUALIFICATION |
+| P4-PHY-01  | NOT EXECUTED / GAP                     |
+| P4-PHY-02  | NOT EXECUTED / GAP                     |
+| P4-PHY-03  | NOT EXECUTED / GAP                     |
+| P4-PHY-04  | NOT EXECUTED / GAP                     |
+| P4-PHY-05  | NOT EXECUTED / OPTIONAL                |
 
-Phase 4D is in progress. Trusted public ingress is **NOT PROVISIONED / NOT VERIFIED**. Phase 4D.2, 4D.3 and 4D.4, and Phase 5 and Phase 6 remain **NOT STARTED**. Independent readiness review covers the patched development dependency, exact tool and application digests, fixture isolation, receiver attribution, continuity, cutoff and bounded privacy. The combined external CDP rehearsal exercises acquisition, exact private application measurement, sealing, cleanup and browser survival. Public deployment and Android USB acquisition remain separately authorized prerequisites. After independent Phase 4D.1 acceptance and separate operator authorization, proceed to the trusted ingress checkpoint. [Ingress plan](PHASE4D_INGRESS_READINESS_PLAN.md)
+Phase 4D is in progress. Trusted public ingress is **NOT PROVISIONED / NOT VERIFIED**. Phases 4D.2, 4D.3, 4D.4, 5 and 6 remain **NOT STARTED**. Combined external CDP acceptance covers same-host private software integration. Physical qualification requires separately authorized acquisition, actual Android USB ADB/CDP validation, verified deployed source attribution and Unix socket and ACL isolation, and a genuine Mac Wi-Fi and Android cellular run. All integrated, physical and deferred obligations remain in force. [Ingress plan](PHASE4D_INGRESS_READINESS_PLAN.md) · [Independent approval and remaining obligations](evidence/phase4d/2026-12-01-independent-instrumentation-approval.md#remaining-qualification)
+
+## Next exact step
+
+Independently verify the Phase 4D.1 documentation-only closure commit. After successful verification and separate authorization, proceed to Phase 4D.2 trusted ingress implementation and private security verification. Public provisioning and deployment require explicit operator authorization.
