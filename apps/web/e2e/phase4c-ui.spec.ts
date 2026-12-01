@@ -392,6 +392,8 @@ for (const role of ['host', 'guest'] as const) {
       await expect(send(receiver.page)).toBeEnabled();
       await picker(sender.page).click();
       await sender.page.getByRole('button', { name: 'Heart', exact: true }).click();
+      const activity = receiver.page.getByRole('status', { name: 'Reaction activity' });
+      await expect(activity).toHaveText('New reaction.');
       await handOff(sender, 'phase4c signaling interruption');
       await expect(messages(receiver.page).last()).toHaveText('phase4c signaling interruption');
       await expect(composer(receiver.page)).toHaveValue(stableDraft);
@@ -402,6 +404,9 @@ for (const role of ['host', 'guest'] as const) {
         if (OFFLINE_SOCKET_ERROR.test(pageProblems[i] ?? '')) pageProblems.splice(i, 1);
       }
 
+      await expect(status(sender.page)).toHaveText(CONNECTED);
+      const signalingCounts = [host, guest].map((peer) => peer.frames.length);
+      const beforeRtc = await rtcState(receiver.page);
       await rtcInterruption(receiver, true);
       await expect(status(receiver.page)).toHaveText('Peer connection interrupted.');
       await expect(send(receiver.page)).toBeDisabled();
@@ -429,11 +434,25 @@ for (const role of ['host', 'guest'] as const) {
       await expect(reactions(receiver.page).getByRole('listitem')).toHaveCount(0);
       await rtcInterruption(receiver, false);
       await expect(status(receiver.page)).toHaveText(restored);
+      await expect(activity).toBeEmpty();
+      await expect(reactions(receiver.page).getByRole('listitem')).toHaveCount(0);
+      expect([host, guest].map((peer) => peer.frames.length)).toEqual(signalingCounts);
+      expect(
+        new Set((await rtcState(receiver.page)).received.map(({ negotiationId }) => negotiationId)),
+      ).toEqual(new Set(beforeRtc.received.map(({ negotiationId }) => negotiationId)));
+      await sender.page.getByRole('button', { name: 'Laugh', exact: true }).click();
+      await expect(activity).toHaveText('New reaction.');
+      await expect(reactions(receiver.page).getByRole('listitem')).toHaveCount(1);
       await expect(send(receiver.page)).toBeEnabled();
       await expect(composer(receiver.page)).toBeFocused();
       for (const peer of [host, guest]) {
         await expect(panel(peer).getByText('Both participants are ready.')).toBeVisible();
         expect((await rtcState(peer.page)).peerConnections).toHaveLength(1);
+      }
+      for (const peer of [host, guest]) {
+        expect(
+          await peer.page.locator('video').evaluate((video: HTMLVideoElement) => video.paused),
+        ).toBe(false);
       }
       expect(await commands(host)).toEqual(initialAuthority);
       expect(await commands(guest)).toEqual([]);

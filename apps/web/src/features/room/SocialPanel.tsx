@@ -5,7 +5,7 @@ import {
   isChatText,
   type ReactionId,
 } from '@driftless/protocol';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { RoomController } from './roomController.ts';
 import { FAILURE_TEXT, UNSUPPORTED_CHAT, type PublicFailure } from './roomText.ts';
 import type { SocialSendOutcome } from './socialAdmission.ts';
@@ -61,8 +61,21 @@ export function SocialPanel({
   const draftCurrent = draft.owner === owner;
   const text = draftCurrent ? draft.text : '';
   const pickerOpen = pickerOwner === owner;
-  const chatAnnouncement = useSocialAnnouncement(social.history, owner, true);
-  const reactionAnnouncement = useSocialAnnouncement(social.reactions, owner, available);
+  const getDraftGeneration = useCallback(
+    () => controller.getSocialView().draftGeneration,
+    [controller],
+  );
+  const getReactionGeneration = useCallback(
+    () => controller.getSocialView().reactionGeneration,
+    [controller],
+  );
+  const chatAnnouncement = useSocialAnnouncement(social.history, owner, true, getDraftGeneration);
+  const reactionAnnouncement = useSocialAnnouncement(
+    social.reactions,
+    social.reactionGeneration,
+    available,
+    getReactionGeneration,
+  );
 
   if (!draftCurrent) setDraft(emptyDraft(owner));
   if (pickerOwner !== null && pickerOwner !== owner) setPickerOwner(null);

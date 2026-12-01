@@ -19,7 +19,7 @@ import {
   peerMessage,
   statsReport,
 } from '../../test/room.ts';
-import { RECONNECT_DELAYS_MS } from './reconnectSchedule.ts';
+import { HOST_RECOVERY_DELAY_MS, RECONNECT_DELAYS_MS } from './reconnectSchedule.ts';
 import { RoomController } from './roomController.ts';
 import { RoomPanel } from './RoomPanel.tsx';
 
@@ -46,7 +46,7 @@ function setup() {
       connections.push(connection);
       return connection.asPeerConnection();
     },
-    createNegotiationId: () => 'N'.repeat(24) as NegotiationId,
+    createNegotiationId: () => (connections.length === 0 ? 'N' : 'F').repeat(24) as NegotiationId,
     proveResume: fakeProver().prove,
     clock: () => 0,
     monotonicClock: () => timers.now,
@@ -324,14 +324,21 @@ describe('connection diagnostics', () => {
       });
     });
     await act(flush);
-    const pc = harness.connections[0];
+    return establishHostPeer(harness);
+  }
+
+  async function establishHostPeer(harness: ReturnType<typeof setup>) {
+    const pc = harness.connections.at(-1);
     if (pc === undefined) throw new Error('no connection');
     pc.stats = statsReport('relay', 'srflx', { relayProtocol: 'tcp' });
     await act(async () => {
       await pc.settle('createOffer');
       await pc.settle('setLocalDescription');
     });
-    const negotiationId = 'N'.repeat(24) as NegotiationId;
+    const offer = harness.socket().sent.at(-1);
+    if (offer?.type !== 'RTC_OFFER' && offer?.type !== 'RTC_RECOVER')
+      throw new Error('Missing current offer');
+    const { negotiationId } = offer.payload;
     await act(async () => {
       harness.socket().deliver({
         type: 'RTC_ANSWER',
@@ -588,6 +595,309 @@ describe('connection diagnostics', () => {
     expect(controller.getSocialView().history).toHaveLength(0);
     expect(region.textContent).toContain('Recovering the peer connection…');
     expect(region.textContent).not.toMatch(/Handed to connection|synthetic native send failure/);
+  });
+
+  function holdVisualFrames() {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callbacks.set(++id, callback);
+      return id;
+    });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frame) => {
+      callbacks.delete(frame);
+    });
+    onTestFinished(() => {
+      raf.mockRestore();
+      cancel.mockRestore();
+    });
+    function takeFrame() {
+      const first = callbacks.entries().next().value;
+      if (first === undefined) throw new Error('No scheduled animation frame');
+      const [frame, callback] = first;
+      callbacks.delete(frame);
+      return () => {
+        callback(performance.now());
+      };
+    }
+    return { callbacks, takeFrame, raf };
+  }
+
+  function activeReactions(region: HTMLElement) {
+    return within(within(region).getByRole('list', { name: 'Active reactions' })).queryAllByRole(
+      'listitem',
+    );
+  }
+
+  it.each([
+    [1499, 1],
+    [1500, 0],
+    [1501, 0],
+  ])(
+    'P4C-F01 projects a held reaction frame at %i ms with %i active reaction(s)',
+    async (now, count) => {
+      const { region, channel, fromGuest, timers } = await connectedHost();
+      const frames = holdVisualFrames();
+      act(() => {
+        channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, 2));
+      });
+      expect(frames.callbacks.size).toBe(1);
+      expect(timers.pendingDelays.filter((delay) => delay === 1500)).toHaveLength(1);
+      // Keep native timer callbacks queued while the monotonic clock advances.
+      timers.now = now;
+      act(frames.takeFrame());
+      expect(activeReactions(region)).toHaveLength(count);
+      expect(frames.callbacks.size).toBe(0);
+    },
+  );
+
+  it.each([500, 1100])(
+    'P4C-F01 in-place recovery after %i ms cannot reinsert a reaction announcement',
+    async (delay) => {
+      const { region, channel, fromGuest, pc, timers } = await connectedHost();
+      const frames = holdVisualFrames();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const activity = within(region).getByRole('status', { name: 'Reaction activity' });
+      act(() => {
+        channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, 2));
+      });
+      act(frames.takeFrame());
+      act(() => {
+        vi.advanceTimersByTime(0);
+      });
+      expect(activity.textContent).toBe('New reaction.');
+      act(() => {
+        pc.setConnectionState('disconnected');
+      });
+      expect(activity.textContent).toBe('');
+      await act(() => timers.advance(delay));
+      act(() => {
+        vi.advanceTimersByTime(delay);
+      });
+      act(() => {
+        pc.setConnectionState('connected');
+      });
+      expect(activity.textContent).toBe('');
+      expect(activeReactions(region)).toHaveLength(0);
+    },
+  );
+
+  it.each(['timer', 'chat', 'reaction', 'lifecycle'] as const)(
+    'P4C-F01 expires the earlier reaction at equality when %s runs before the frame',
+    async (first) => {
+      const { region, channel, fromGuest, timers } = await connectedHost();
+      const frames = holdVisualFrames();
+      const schedule = vi.spyOn(timers, 'schedule');
+      act(() => {
+        channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, 2));
+      });
+      const oldExpiry = schedule.mock.calls[0]?.[1];
+      if (oldExpiry === undefined) throw new Error('Missing owned expiry callback');
+      if (first === 'timer') {
+        await act(() => timers.advance(1500));
+      } else {
+        timers.now = 1500;
+        act(() => {
+          if (first === 'chat')
+            channel.receive(peerMessage('CHAT', { ...fromGuest, text: 'at deadline' }, 3));
+          if (first === 'reaction')
+            channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'laugh' }, 3));
+          if (first === 'lifecycle') document.dispatchEvent(new Event('resume'));
+        });
+      }
+      expect(frames.callbacks.size).toBe(1);
+      act(frames.takeFrame());
+      expect(activeReactions(region)).toHaveLength(first === 'reaction' ? 1 : 0);
+      if (first === 'reaction') expect(activeReactions(region)[0]?.textContent).toContain('Laugh');
+      if (first === 'chat') expect(within(region).getByText('at deadline')).toBeDefined();
+      expect(timers.pendingDelays.filter((delay) => delay <= 1500)).toEqual(
+        first === 'reaction' ? [1500] : [],
+      );
+      act(oldExpiry);
+      expect(frames.callbacks.size).toBe(0);
+      expect(frames.raf).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('P4C-F01 keeps staggered reaction deadlines and three rows with one timer', async () => {
+    const { region, channel, fromGuest, controller, timers } = await connectedHost();
+    const frames = holdVisualFrames();
+    const reactions = ['heart', 'laugh', 'surprise'] as const;
+    for (const [index, reaction] of reactions.entries()) {
+      timers.now = index * 600;
+      act(() => {
+        channel.receive(peerMessage('REACTION', { ...fromGuest, reaction }, index + 2));
+      });
+      expect(timers.pendingDelays.filter((delay) => delay <= 1500)).toHaveLength(1);
+    }
+    expect(frames.callbacks.size).toBe(1);
+    act(frames.takeFrame());
+    expect(activeReactions(region)).toHaveLength(3);
+    timers.now = 1300;
+    act(() => {
+      controller.social.sendReaction('thumbs_up');
+    });
+    act(frames.takeFrame());
+    expect(activeReactions(region)).toHaveLength(3);
+    expect(activeReactions(region).map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Laugh'),
+      expect.stringContaining('Surprise'),
+      expect.stringContaining('Thumbs up'),
+    ]);
+    await act(() => timers.advance(800));
+    expect(frames.callbacks.size).toBe(1);
+    act(frames.takeFrame());
+    expect(activeReactions(region)).toHaveLength(2);
+    expect(timers.pendingDelays.filter((delay) => delay <= 1500)).toEqual([600]);
+  });
+
+  it.each(['interruption', 'terminal peer', 'replacement', 'expiry', 'leave', 'shutdown'] as const)(
+    'P4C-F01 fences already-dequeued frame and announcement work on %s',
+    async (boundary) => {
+      const harness = await connectedHost();
+      const { region, channel, fromGuest, pc, timers, socket, controller } = harness;
+      const frames = holdVisualFrames();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const timeouts = vi.spyOn(window, 'setTimeout');
+      onTestFinished(() => {
+        timeouts.mockRestore();
+        vi.useRealTimers();
+      });
+      const activity = within(region).getByRole('status', { name: 'Reaction activity' });
+      const react = (sequence: number) => {
+        channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, sequence));
+      };
+      act(() => {
+        react(2);
+      });
+      act(frames.takeFrame());
+      const oldTimeout = timeouts.mock.calls.at(-1)?.[0];
+      if (typeof oldTimeout !== 'function') throw new Error('Missing reaction timeout');
+      act(() => {
+        react(3);
+      });
+      const oldFrame = frames.takeFrame();
+      act(() => {
+        switch (boundary) {
+          case 'interruption':
+            pc.setConnectionState('disconnected');
+            break;
+          case 'terminal peer':
+            pc.setConnectionState('failed');
+            break;
+          case 'replacement':
+            socket().deliver({
+              type: 'ROOM_PARTICIPANT_LEFT',
+              payload: { participantId: GUEST_ID, reason: 'LEFT' },
+            });
+            socket().deliver({
+              type: 'ROOM_PARTICIPANT_JOINED',
+              payload: {
+                participant: { participantId: 'K'.repeat(16) as ParticipantId, role: 'guest' },
+              },
+            });
+            break;
+          case 'expiry':
+            socket().deliver({ type: 'ROOM_CLOSED', payload: { reason: 'EXPIRED' } });
+            break;
+          case 'leave':
+            controller.leaveRoom();
+            break;
+          case 'shutdown':
+            controller.shutdown();
+            break;
+        }
+      });
+      if (boundary === 'interruption') {
+        await act(() => timers.advance(400));
+        act(() => {
+          pc.setConnectionState('connected');
+        });
+      }
+      if (boundary === 'terminal peer') {
+        await act(() => timers.advance(HOST_RECOVERY_DELAY_MS));
+        const fresh = await establishHostPeer(harness);
+        expect(fresh.fromGuest.negotiationId).not.toBe(fromGuest.negotiationId);
+        expect(controller.getSocialView().available).toBe(true);
+      }
+      act(oldFrame);
+      act(() => {
+        Reflect.apply(oldTimeout, undefined, []);
+        vi.advanceTimersByTime(1001);
+      });
+      expect(activity.textContent).toBe('');
+      expect(region.querySelectorAll('.room-reaction-activity li')).toHaveLength(0);
+      expect(frames.callbacks.size).toBe(0);
+    },
+  );
+
+  it('P4C-F01 retains the rate guard through repeated RTC interruptions while announcing current chat', async () => {
+    const { region, channel, fromGuest, pc, timers } = await connectedHost();
+    const frames = holdVisualFrames();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const timeouts = vi.spyOn(window, 'setTimeout');
+    onTestFinished(() => {
+      timeouts.mockRestore();
+      vi.useRealTimers();
+    });
+    const reaction = within(region).getByRole('status', { name: 'Reaction activity' });
+    const chat = within(region).getByRole('status', { name: 'Chat activity' });
+    const receive = (sequence: number) => {
+      channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, sequence));
+    };
+    act(() => {
+      receive(2);
+    });
+    act(frames.takeFrame());
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(performance.now()).toBe(0);
+    expect(reaction.textContent).toBe('New reaction.');
+    act(() => {
+      vi.advanceTimersByTime(100);
+      receive(3);
+    });
+    act(frames.takeFrame());
+    const obsolete = timeouts.mock.calls.at(-1)?.[0];
+    if (typeof obsolete !== 'function') throw new Error('Missing deferred reaction announcement');
+
+    act(() => {
+      pc.setConnectionState('disconnected');
+    });
+    expect(reaction.textContent).toBe('');
+    act(() => {
+      channel.receive(peerMessage('CHAT', { ...fromGuest, text: 'during loss' }, 4));
+    });
+    act(frames.takeFrame());
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(chat.textContent).toBe('New chat activity.');
+    expect(within(region).getByText('during loss')).toBeDefined();
+
+    await act(() => timers.advance(1000));
+    act(() => {
+      pc.setConnectionState('connected');
+      pc.setConnectionState('disconnected');
+      pc.setConnectionState('connected');
+      Reflect.apply(obsolete, undefined, []);
+      receive(5);
+    });
+    act(frames.takeFrame());
+    act(() => {
+      vi.advanceTimersByTime(499);
+    });
+    expect(performance.now()).toBe(999);
+    expect(reaction.textContent).toBe('');
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(performance.now()).toBe(1000);
+    expect(reaction.textContent).toBe('New reaction.');
   });
 
   it('coalesces current social publications and both live announcements at their ceilings', async () => {

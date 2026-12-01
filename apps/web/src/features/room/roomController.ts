@@ -414,6 +414,9 @@ export class RoomController {
   getInviteGeneration = (): number => this.#inviteGeneration;
   getSocialView = () => this.#social.peekSnapshot();
 
+  /** Settles reaction expiry at publication without invoking room lifecycle actions. */
+  settleSocialView = () => this.#social.getSnapshot();
+
   /** A read-only lease check for disclosure and observations, without lifecycle effects. */
   canPresentRoom = (): boolean =>
     this.#state.phase === 'in-room' && (this.#lease?.remaining(this.#time()) ?? 0) > 0;

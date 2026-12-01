@@ -9,39 +9,58 @@ class SocialView {
 
   constructor(controller: RoomController) {
     this.#controller = controller;
-    this.#snapshot = controller.getSocialView();
+    const snapshot = controller.getSocialView();
+    // The first React read is pure. Only the subscribed publisher exposes reactions.
+    this.#snapshot =
+      snapshot.reactions.length === 0
+        ? snapshot
+        : Object.freeze({ ...snapshot, reactions: Object.freeze([]) });
   }
 
   getSnapshot = () => this.#snapshot;
 
   subscribe = (notify: () => void): (() => void) => {
     let frame: number | undefined;
+    let settling = false;
     const cancel = () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
     };
     const publish = () => {
-      frame = undefined;
-      const current = this.#controller.getSocialView();
+      settling = true;
+      let current: SocialSnapshot;
+      try {
+        current = this.#controller.settleSocialView();
+      } finally {
+        settling = false;
+      }
       if (current === this.#snapshot) return;
       this.#snapshot = current;
       notify();
     };
     const update = () => {
+      // Expiry can notify synchronously. The current publication already reads its result.
+      if (settling) return;
       const next = this.#controller.getSocialView();
       if (
         next.draftGeneration !== this.#snapshot.draftGeneration ||
+        next.reactionGeneration !== this.#snapshot.reactionGeneration ||
         next.available !== this.#snapshot.available ||
         next.interrupted !== this.#snapshot.interrupted
       ) {
         cancel();
         publish();
       } else if (frame === undefined && next !== this.#snapshot) {
-        frame = requestAnimationFrame(publish);
+        const scheduled = requestAnimationFrame(() => {
+          if (frame !== scheduled) return;
+          frame = undefined;
+          publish();
+        });
+        frame = scheduled;
       }
     };
     const unsubscribe = this.#controller.social.subscribe(update);
-    update();
+    publish();
     return () => {
       unsubscribe();
       cancel();
@@ -59,16 +78,18 @@ export function useSocialAnnouncement(
   entries: readonly { direction: 'local' | 'remote' }[],
   generation: number,
   enabled: boolean,
+  getGeneration: () => number,
 ): number | undefined {
   const seen = useRef({ generation, entries });
-  const timer = useRef<number | undefined>(undefined);
+  const pending = useRef<{ timer: number } | undefined>(undefined);
   const last = useRef(-Infinity);
   const [announcement, setAnnouncement] = useState<{ generation: number; time: number }>();
 
   useLayoutEffect(() => {
     return () => {
-      window.clearTimeout(timer.current);
-      timer.current = undefined;
+      const work = pending.current;
+      pending.current = undefined;
+      if (work !== undefined) window.clearTimeout(work.timer);
     };
   }, [generation, enabled]);
 
@@ -78,24 +99,31 @@ export function useSocialAnnouncement(
     const arrived = entries.some(
       (entry) => entry.direction === 'remote' && !previous.entries.includes(entry),
     );
-    if (!enabled || !arrived || previous.generation !== generation || timer.current !== undefined)
+    if (!enabled || !arrived || previous.generation !== generation || pending.current !== undefined)
       return;
+    const work = { timer: 0 };
     function announce() {
+      if (pending.current !== work) return;
+      if (getGeneration() !== generation) {
+        pending.current = undefined;
+        return;
+      }
       const now = performance.now();
       const remaining = last.current + 1000 - now;
       if (remaining > 0) {
-        timer.current = window.setTimeout(announce, Math.ceil(remaining));
+        work.timer = window.setTimeout(announce, Math.ceil(remaining));
         return;
       }
-      timer.current = undefined;
+      pending.current = undefined;
       last.current = now;
       setAnnouncement({ generation, time: now });
     }
-    timer.current = window.setTimeout(
+    pending.current = work;
+    work.timer = window.setTimeout(
       announce,
       Math.max(0, Math.ceil(last.current + 1000 - performance.now())),
     );
-  }, [entries, generation, enabled]);
+  }, [entries, generation, enabled, getGeneration]);
 
   return enabled && announcement?.generation === generation ? announcement.time : undefined;
 }

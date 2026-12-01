@@ -2,6 +2,14 @@
 
 **PHASE 4C — IMPLEMENTED / LOCAL VERIFICATION PASS / AWAITING INDEPENDENT REVIEW.** Phase 4 remains **IN PROGRESS**. See the [local verification record](evidence/phase4c/2026-12-01-local-verification.md).
 
+## Independent review correction
+
+The independent review verified publication of 6328f93c63fc3af05d373cc51890334629453810 and accepted seven of nine requirements. P4C-F01 (Medium) held final approval for P4-REACT-02 and P4-RES-03. The original local evidence remains the baseline record.
+
+SocialView now settles the existing SocialController expiry before each publication, outside React's snapshot getter. It absorbs the synchronous expiry notification while settling and fences dequeued animation frames against the outstanding frame identity. A separate reaction generation invalidates published and pending announcements as soon as RTC interruption starts. Chat continues to use the draft generation. Each live region keeps its existing last-announcement time through temporary interruption, and late callbacks check both pending ownership and the current controller generation. [P4C-F01 correction evidence](evidence/phase4c/2026-12-01-p4c-f01-correction.md)
+
+**P4C-N01 — NON-BLOCKING / DEFERRED TO SEPARATELY AUTHORIZED PHASE 4D QUALIFICATION INTEGRATION.** The historical Phase 3 soak wrapper checks the Phase 3 status string at line 120. Phase 4D instrumentation must account for the current UI and protocol v2. [Historical soak source](../tools/qualification/phase3/soak.mjs#L120)
+
 ## Baseline and design
 
 | Item                                         | Verified identity                                                                                          |

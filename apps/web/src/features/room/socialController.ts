@@ -30,6 +30,8 @@ export interface SocialSnapshot {
   readonly interrupted: boolean;
   readonly pairGeneration: number;
   readonly draftGeneration: number;
+  /** Reaction announcement ownership also ends on transient interruption. */
+  readonly reactionGeneration: number;
   readonly history: readonly ChatEntry[];
   readonly historyBytes: number;
   readonly reactions: readonly ReactionEntry[];
@@ -44,12 +46,17 @@ export interface SocialIntents {
   readonly getSnapshot: () => SocialSnapshot;
 }
 
-const EMPTY = (pairGeneration: number, draftGeneration: number): SocialSnapshot =>
+const EMPTY = (
+  pairGeneration: number,
+  draftGeneration: number,
+  reactionGeneration: number,
+): SocialSnapshot =>
   Object.freeze({
     available: false,
     interrupted: false,
     pairGeneration,
     draftGeneration,
+    reactionGeneration,
     history: Object.freeze([]),
     historyBytes: 0,
     reactions: Object.freeze([]),
@@ -67,7 +74,7 @@ export class SocialController implements SocialIntents {
   #pair: Pair | undefined;
   #transport: Transport | undefined;
   #interrupted = false;
-  #snapshot = EMPTY(0, 0);
+  #snapshot = EMPTY(0, 0, 0);
   #deadlines: number[] = [];
   #cancelExpiry: Cancel | undefined;
   #lastTime = 0;
@@ -94,7 +101,9 @@ export class SocialController implements SocialIntents {
     this.#transport = undefined;
     this.#interrupted = false;
     this.#resetReactions();
-    this.#publish(EMPTY(generation, this.#snapshot.draftGeneration + 1));
+    this.#publish(
+      EMPTY(generation, this.#snapshot.draftGeneration + 1, this.#snapshot.reactionGeneration + 1),
+    );
   }
 
   bind(transport: Transport, interrupted = false): void {
@@ -113,6 +122,7 @@ export class SocialController implements SocialIntents {
       available: false,
       interrupted: false,
       draftGeneration: this.#snapshot.draftGeneration + 1,
+      reactionGeneration: this.#snapshot.reactionGeneration + 1,
       reactions: Object.freeze([]),
       lastOutcome: null,
     });
@@ -125,6 +135,7 @@ export class SocialController implements SocialIntents {
     this.#update({
       available: !interrupted,
       interrupted,
+      reactionGeneration: this.#snapshot.reactionGeneration + Number(interrupted),
       reactions: Object.freeze([]),
       lastOutcome: null,
     });
@@ -155,7 +166,7 @@ export class SocialController implements SocialIntents {
     return this.#snapshot;
   };
 
-  /** A pure read for projections. Reaction expiry remains owned by the timer. */
+  /** Reads the stored snapshot without settling expiry or notifying subscribers. */
   peekSnapshot = (): SocialSnapshot => this.#snapshot;
 
   sendChat = (text: string): SocialSendOutcome => {
