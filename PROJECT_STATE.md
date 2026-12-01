@@ -57,7 +57,7 @@ Phase 3 — Local Sync Mode: **MERGED / CLOSED / PASS**.
 
 Phase 4 — Room Reliability & UX: **IN PROGRESS**. **PHASE 4A — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS** on `48efe7825e3ecfde1052e7556a39120c127dcf80`. All 18 mandatory Phase 4A software requirements are accepted. P4A-F01 is **CLOSED** and ADR-0008 is **ACCEPTED**. See the [independent approval record](docs/evidence/phase4a/2026-11-30-independent-approval.md) and [historical correction evidence](docs/evidence/phase4a/2026-11-30-p4a-f01-correction.md). Phase 5 — Progressive Watch Technical Spike and Phase 6 — Progressive Watch Productionization are **NOT STARTED**.
 
-Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4A was implemented on `phase/4-room-reliability-ux` under [AC-4A-001](docs/PHASE4_DESIGN.md#36-approved-implementation-clarification-ac-4a-001). See the [Phase 4A implementation record](docs/PHASE4A_IMPLEMENTATION.md) and [original local verification](docs/evidence/phase4a/2026-11-30-local-verification.md). **PHASE 4B — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS** on `0d1e71f68987dfa762c1ac6d9528451a4121ea91`. **PHASE 4C — P4C-F01 CORRECTION / INDEPENDENT RE-REVIEW PENDING.** Phase 4D is **NOT STARTED**. Integrated and physical qualification remain Phase 4D gates.
+Phase 4.0 documentation reconciliation is **CLOSED / PASS** at `c9f32aa96a9ba011ef6d6649ed49a8fd5c2b7cc1`. The [Phase 4.0 architecture and security design](docs/PHASE4_DESIGN.md#35-independent-architecture-freeze-approval) is **APPROVED / FROZEN / INDEPENDENT REVIEW PASS**. Phase 4A was implemented on `phase/4-room-reliability-ux` under [AC-4A-001](docs/PHASE4_DESIGN.md#36-approved-implementation-clarification-ac-4a-001). See the [Phase 4A implementation record](docs/PHASE4A_IMPLEMENTATION.md) and [original local verification](docs/evidence/phase4a/2026-11-30-local-verification.md). **PHASE 4B — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS** on `0d1e71f68987dfa762c1ac6d9528451a4121ea91`. **PHASE 4C — CLOSED / INDEPENDENT SOFTWARE IMPLEMENTATION REVIEW PASS** on `cc7b9aae86a946b2ecffba845de89528a08f5a91`. Phase 4D is **NOT STARTED**. Integrated and physical qualification remain Phase 4D gates.
 
 ### Phase 4B software verification
 
@@ -67,7 +67,7 @@ The browser and service use strict protocol v2 at `/v2/signaling`. The retired v
 
 The room view presents signaling and peer recovery separately. It uses the current typed social intents for chat and reactions and keeps Local Sync authority in its existing controller. The fixed 24-field diagnostic export uses explicit, generation-fenced copy. See the [implementation record](docs/PHASE4C_IMPLEMENTATION.md) and [local evidence](docs/evidence/phase4c/2026-12-01-local-verification.md).
 
-The independent review verified candidate 6328f93c63fc3af05d373cc51890334629453810 and accepted seven of nine requirements. P4C-F01 concerns reaction expiry and live-region ownership. The correction settles expiry at visual publication and fences stale announcements across RTC interruption. P4C-N01, the historical soak wrapper's status-text dependency, is deferred to separately authorized Phase 4D qualification integration. [Correction evidence](docs/evidence/phase4c/2026-12-01-p4c-f01-correction.md)
+Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software requirements. The correction settles reaction expiry before visual publication and prevents stale announcements from returning after RTC interruption. **P4C-N01** is non-blocking and deferred to separately authorized Phase 4D qualification integration. Phase 4A accepted 18/18, Phase 4B accepted 15/15 and Phase 4C accepted 9/9, for **42 of 47 mandatory Phase 4 requirements independently accepted**. P4A-F01 and P4B-F01 are closed. ADR-0008 and ADR-0009 are accepted. [Independent approval](docs/evidence/phase4c/2026-12-01-independent-approval.md) · [Correction evidence](docs/evidence/phase4c/2026-12-01-p4c-f01-correction.md)
 
 ### Recorded software baseline
 
@@ -459,8 +459,8 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Remaining Work
 
-- Phase 4C — Room UX and Diagnostics awaits closure-commit verification and separate authorization. Its scope includes the final composer and social presentation, draft and focus lifecycle, accessible reaction controls, reduced motion, bounded diagnostic views, and combined privacy and diagnostics acceptance.
-- Phase 4D integrated and physical qualification requires public trusted TLS ingress, verified deployed source attribution, deployment-specific Unix socket isolation and ACL evidence, and separately authorized USB/CDP instrumentation. The [independent approval record](docs/evidence/phase4b/2026-11-30-independent-approval.md#remaining-qualification) records the frozen thresholds and remaining qualification debt.
+- Phase 4C software review is closed. Independent GitHub verification of the documentation-only closure commit is the next gate.
+- Phase 4D is **NOT STARTED**. Integrated and physical qualification requires an exact integrated candidate, P4C-N01 qualification integration, trusted public TLS ingress, verified deployed source attribution, deployment-specific Unix socket isolation and ACL evidence, and separately authorized USB ADB/CDP instrumentation. See the [remaining qualification gates](docs/evidence/phase4c/2026-12-01-independent-approval.md#remaining-qualification).
 - Media transfer and Progressive Watch production implementation remain not started.
 
 ## Evidence Classification Policy
@@ -579,7 +579,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently verify the Phase 4B documentation closure commit. After that verification and separate authorization, begin Phase 4C — Room UX and Diagnostics on the existing Phase 4 implementation branch, using the frozen architecture, AC-4A-001, accepted ADR-0008 and accepted ADR-0009.
+Independently verify the Phase 4C documentation-only closure commit. After successful verification and separate authorization, begin Phase 4D qualification-readiness planning on the existing Phase 4 branch, including P4C-N01, current-candidate qualification instrumentation and trusted public ingress prerequisites.
 
 ## Decisions That Must Not Be Accidentally Reverted
 
