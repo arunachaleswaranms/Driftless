@@ -1,5 +1,6 @@
 import { LocalSyncPanel } from '../local-sync/LocalSyncPanel.tsx';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,13 +10,16 @@ import {
 } from 'react';
 import { ConnectionDiagnosticsView } from './ConnectionDiagnosticsView.tsx';
 import { createBrowserRoomController } from './browserRoomController.ts';
-import type {
-  PeerConnectionView,
-  RoomController,
-  RoomState,
-  SignalingView,
-} from './roomController.ts';
-import { noticeError, peerFailureText, statusText } from './roomText.ts';
+import type { PeerConnectionView, RoomController, SignalingView } from './roomController.ts';
+import {
+  FAILURE_TEXT,
+  INVITE_COPY_FAILED,
+  noticeError,
+  statusText,
+  type RoomPresentation,
+} from './roomText.ts';
+import { SocialPanel } from './SocialPanel.tsx';
+import { useClipboardAction } from './useClipboardAction.ts';
 
 interface RoomPanelProps {
   /** The controller to render. Defaults to one wired to this page's browser APIs. */
@@ -46,8 +50,46 @@ const MASK = '•'.repeat(16);
  */
 export function RoomPanel({ controller: provided }: RoomPanelProps) {
   const [controller] = useState(() => provided ?? createBrowserRoomController());
-  const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const restoreFrom = useRef<HTMLElement | null>(null);
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      controller.subscribe(() => {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && panelRef.current?.contains(focused))
+          restoreFrom.current = focused;
+        notify();
+      }),
+    [controller],
+  );
+  const state = useSyncExternalStore(subscribe, controller.getRoomView);
+  const readiness = useSyncExternalStore(
+    controller.localSync.subscribe,
+    controller.localSync.getState,
+  );
+  const generation = controller.getPresentationGeneration();
+  const inviteGeneration = controller.getInviteGeneration();
+  const [readyNoticeGeneration, setReadyNoticeGeneration] = useState(-1);
+  const madeReadyChoice = readiness.localReady || readiness.remoteReady;
+  if (
+    state.phase === 'in-room' &&
+    state.peer?.restoration === 'fresh' &&
+    madeReadyChoice &&
+    readyNoticeGeneration !== generation
+  ) {
+    setReadyNoticeGeneration(generation);
+  }
+  const inviteCopy = useClipboardAction(controller.getInviteGeneration, inviteGeneration, () => {
+    controller.notePresentationFailure('COPY_FAILED');
+  });
+  const diagnosticsCopy = useClipboardAction(
+    controller.getPresentationGeneration,
+    generation,
+    () => {
+      controller.notePresentationFailure('COPY_FAILED');
+    },
+  );
 
   // Leaving releases the room, its connections, and its credentials.
   useEffect(() => {
@@ -70,50 +112,48 @@ export function RoomPanel({ controller: provided }: RoomPanelProps) {
     };
   }, [controller]);
 
-  // When the control that had focus disappears with the view it belonged to,
-  // keep keyboard users in the room panel rather than at the top of the page.
-  // Only on a change of view, never when the panel first mounts.
-  const { phase } = state;
-  const previousPhase = useRef(phase);
-  useEffect(() => {
-    if (previousPhase.current === phase) return;
-    previousPhase.current = phase;
-    if (document.activeElement === document.body) headingRef.current?.focus();
-  }, [phase]);
+  useLayoutEffect(() => {
+    const focused = restoreFrom.current;
+    restoreFrom.current = null;
+    if (
+      focused !== null &&
+      (!focused.isConnected || focused.closest('[hidden]') !== null) &&
+      document.activeElement === document.body
+    )
+      headingRef.current?.focus();
+  }, [state]);
 
   const error =
-    state.phase === 'idle' || state.phase === 'leaving' ? noticeError(state.notice ?? null) : null;
-  const peerFailure =
-    state.phase === 'in-room' && state.peer?.connection === 'failed'
-      ? peerFailureText(state.role, state.peer.failure)
-      : null;
+    state.phase === 'idle' || state.phase === 'leaving'
+      ? noticeError(state.notice ?? null)
+      : state.phase === 'in-room' &&
+          state.peer?.connection === 'recovering' &&
+          state.peer.failure === 'peer_protocol'
+        ? FAILURE_TEXT.PROTOCOL
+        : null;
 
   return (
-    <section className="panel room" aria-labelledby="room-heading">
+    <section ref={panelRef} className="panel room" aria-labelledby="room-heading">
       <div>
         <h2 id="room-heading" ref={headingRef} tabIndex={-1}>
           Room
         </h2>
-        <p className="panel-status">
-          Connect this browser directly to one other person&apos;s browser in a private two-person
-          room. The signaling service only helps the two browsers find each other. Local Sync
-          exchanges private identity evidence and explicit readiness, then follows host Play, Pause,
-          and Seek commands with automatic guest drift correction. Physical, long-duration and
-          real-network synchronization qualification remains pending.
-        </p>
       </div>
 
       <p className="room-status" role="status" aria-label="Room connection status">
-        {statusText(state)}
+        {statusText(state, madeReadyChoice || readyNoticeGeneration === generation)}
       </p>
-      {error !== null || peerFailure !== null ? (
+      {error !== null ? (
         <div className="room-alert" role="alert">
-          {error ?? peerFailure}
+          {error}
         </div>
       ) : null}
 
       <RoomBody
         state={state}
+        inviteCopy={inviteCopy}
+        inviteGeneration={inviteGeneration}
+        copyableInvite={controller.copyableInvite}
         onCreate={() => {
           controller.createRoom();
         }}
@@ -127,21 +167,40 @@ export function RoomPanel({ controller: provided }: RoomPanelProps) {
       {state.phase === 'in-room' ? (
         <>
           <LocalSyncPanel controller={controller.localSync} />
-          <ConnectionDiagnosticsView controller={controller} state={state} />
+          <SocialPanel
+            controller={controller}
+            reconnecting={state.peer?.connection === 'recovering'}
+          />
         </>
       ) : null}
+      <ConnectionDiagnosticsView
+        controller={controller}
+        state={state}
+        copyAction={diagnosticsCopy}
+      />
     </section>
   );
 }
 
 interface RoomBodyProps {
-  state: RoomState;
+  state: RoomPresentation;
+  inviteCopy: ReturnType<typeof useClipboardAction>;
+  inviteGeneration: number;
+  copyableInvite: RoomController['copyableInvite'];
   onCreate: () => void;
   onJoin: (roomId: string, inviteSecret: string) => void;
   onLeave: () => void;
 }
 
-function RoomBody({ state, onCreate, onJoin, onLeave }: RoomBodyProps) {
+function RoomBody({
+  state,
+  inviteCopy,
+  inviteGeneration,
+  copyableInvite,
+  onCreate,
+  onJoin,
+  onLeave,
+}: RoomBodyProps) {
   switch (state.phase) {
     case 'idle':
       return <RoomEntry onCreate={onCreate} onJoin={onJoin} />;
@@ -158,11 +217,13 @@ function RoomBody({ state, onCreate, onJoin, onLeave }: RoomBodyProps) {
     case 'in-room':
       return (
         <div className="room-session">
-          {state.role === 'host' ? (
+          {state.role === 'host' && state.roomId !== undefined ? (
             <InviteDetails
-              key={`${state.roomId}/${state.signaling}/${state.peer?.participantId ?? ''}/${state.peer?.signaling ?? ''}`}
               roomId={state.roomId}
-              inviteSecret={state.inviteSecret}
+              copyableInvite={copyableInvite}
+              copyAction={inviteCopy}
+              generation={inviteGeneration}
+              occupied={state.peer !== null}
               enabled={state.signaling === 'connected' && state.peer?.signaling !== 'reconnecting'}
             />
           ) : null}
@@ -171,14 +232,6 @@ function RoomBody({ state, onCreate, onJoin, onLeave }: RoomBodyProps) {
               <dt>Your role</dt>
               <dd>{state.role === 'host' ? 'Host' : 'Guest'}</dd>
             </div>
-            {state.role === 'guest' ? (
-              <div>
-                <dt>Room ID</dt>
-                <dd>
-                  <code className="room-value">{state.roomId}</code>
-                </dd>
-              </div>
-            ) : null}
             <div>
               <dt>Signaling</dt>
               <dd>{SIGNALING_TEXT[state.signaling]}</dd>
@@ -198,12 +251,6 @@ function RoomBody({ state, onCreate, onJoin, onLeave }: RoomBodyProps) {
               </dd>
             </div>
           </dl>
-          {state.peer?.connection === 'connected' ? (
-            <p className="room-note">
-              The two browsers have a working WebRTC data channel between them. Local Sync can
-              compare local media and readiness; synchronized playback is not available.
-            </p>
-          ) : null}
           <div className="room-actions">
             <button type="button" className="button button-secondary" onClick={onLeave}>
               Leave room
@@ -222,13 +269,13 @@ interface RoomEntryProps {
 /** Create or join. The join details live only in this form's state, and only until it is used. */
 function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
   const [roomId, setRoomId] = useState('');
-  const [inviteSecret, setInviteSecret] = useState('');
+  const secretInput = useRef<HTMLInputElement>(null);
   const [revealed, setRevealed] = useState(false);
 
   useEffect(() => {
     const reset = () => {
       setRoomId('');
-      setInviteSecret('');
+      if (secretInput.current !== null) secretInput.current.value = '';
       setRevealed(false);
     };
     const hide = () => {
@@ -244,9 +291,10 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
 
   function handleJoin(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const secret = inviteSecret;
-    // The secret is not kept in the form once it has been submitted.
-    setInviteSecret('');
+    const input = secretInput.current;
+    if (input === null) return;
+    const secret = input.value;
+    input.value = '';
     setRevealed(false);
     onJoin(roomId, secret);
   }
@@ -290,10 +338,7 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
             id="room-join-secret"
             type={revealed ? 'text' : 'password'}
             className="room-input"
-            value={inviteSecret}
-            onChange={(event) => {
-              setInviteSecret(event.currentTarget.value);
-            }}
+            ref={secretInput}
             aria-describedby="room-join-secret-hint"
             autoComplete="off"
             autoCapitalize="off"
@@ -324,61 +369,55 @@ function RoomEntry({ onCreate, onJoin }: RoomEntryProps) {
 
 interface InviteDetailsProps {
   roomId: string;
-  inviteSecret: string;
+  copyableInvite: RoomController['copyableInvite'];
+  copyAction: ReturnType<typeof useClipboardAction>;
+  generation: number;
+  occupied: boolean;
   enabled: boolean;
 }
 
-/**
- * The host's invite. The secret is masked until explicitly revealed, and can
- * be copied without revealing it. Nothing here writes it anywhere but the
- * clipboard, and only when asked.
- */
-function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
-  const [revealed, setRevealed] = useState(false);
-  const [copyStatus, setCopyStatus] = useState('');
-  const copyGeneration = useRef(0);
-  const copying = useRef(false);
+function InviteDetails({
+  roomId,
+  copyableInvite,
+  copyAction,
+  generation,
+  occupied,
+  enabled,
+}: InviteDetailsProps) {
+  const [reveal, setReveal] = useState<{ generation: number; value: string } | null>(null);
+  const revealed = enabled && reveal?.generation === generation ? reveal.value : undefined;
 
   useLayoutEffect(() => {
-    const hide = () => {
-      if (!document.hidden) return;
-      copyGeneration.current += 1;
-      setCopyStatus('');
-      setRevealed(false);
-    };
+    function hide() {
+      if (document.hidden) setReveal(null);
+    }
     document.addEventListener('visibilitychange', hide);
     return () => {
-      copyGeneration.current += 1;
       document.removeEventListener('visibilitychange', hide);
     };
   }, []);
 
-  async function copy(value: string, what: string) {
-    if (!enabled || document.hidden || copying.current) return;
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    const generation = ++copyGeneration.current;
-    copying.current = true;
-    let status = 'Could not copy the invite. Reveal it to copy it manually.';
-    try {
-      if (clipboard !== undefined) {
-        await clipboard.writeText(value);
-        status = `Copied the ${what}.`;
-      }
-    } catch {
-      // The fixed fallback keeps clipboard content and exceptions private.
-    } finally {
-      copying.current = false;
+  // Discard stale revealed bytes even when the same host section stays mounted.
+  if (reveal !== null && reveal.generation !== generation) setReveal(null);
+
+  function toggleSecret() {
+    if (revealed !== undefined) {
+      setReveal(null);
+      return;
     }
-    if (copyGeneration.current === generation && document.visibilityState === 'visible')
-      setCopyStatus(status);
+    const value = document.hidden ? undefined : copyableInvite('inviteSecret');
+    if (value !== undefined) setReveal({ generation, value });
   }
 
   return (
     <div className="room-invite" role="group" aria-labelledby="room-invite-heading">
       <h3 id="room-invite-heading">Invite</h3>
       <p className="room-note">
-        Share both values with one person you trust, privately. Anyone with them can join while this
-        room is open. They are not saved anywhere, and they stop working when you leave.
+        {!enabled
+          ? 'Invite controls are unavailable while signaling reconnects.'
+          : occupied
+            ? 'The guest slot is occupied.'
+            : 'Share the room ID and invite secret privately with one person you trust.'}
       </p>
       <dl className="room-facts">
         <div>
@@ -387,10 +426,14 @@ function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
             <code className="room-value">{roomId}</code>
             <button
               type="button"
-              disabled={!enabled}
+              aria-disabled={copyAction.busy || !enabled}
               className="button button-secondary"
               onClick={() => {
-                void copy(roomId, 'room ID');
+                void copyAction.copy(
+                  () => copyableInvite('roomId'),
+                  'Copied the room ID.',
+                  INVITE_COPY_FAILED,
+                );
               }}
             >
               Copy room ID
@@ -403,8 +446,8 @@ function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
           </dt>
           <dd className="room-credential">
             <code className="room-value">
-              {revealed ? (
-                inviteSecret
+              {revealed !== undefined ? (
+                revealed
               ) : (
                 <>
                   <span aria-hidden="true">{MASK}</span>
@@ -414,21 +457,23 @@ function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
             </code>
             <button
               type="button"
-              disabled={!enabled}
+              aria-disabled={!enabled}
               className="button button-secondary"
-              aria-pressed={revealed}
-              onClick={() => {
-                setRevealed((value) => !value);
-              }}
+              aria-pressed={revealed !== undefined}
+              onClick={toggleSecret}
             >
               Show invite secret
             </button>
             <button
               type="button"
-              disabled={!enabled}
+              aria-disabled={copyAction.busy || !enabled}
               className="button button-secondary"
               onClick={() => {
-                void copy(inviteSecret, 'invite secret');
+                void copyAction.copy(
+                  () => copyableInvite('inviteSecret'),
+                  'Copied the invite secret.',
+                  INVITE_COPY_FAILED,
+                );
               }}
             >
               Copy invite secret
@@ -437,7 +482,7 @@ function InviteDetails({ roomId, inviteSecret, enabled }: InviteDetailsProps) {
         </div>
       </dl>
       <p className="room-note" aria-live="polite">
-        {copyStatus}
+        {copyAction.status}
       </p>
     </div>
   );

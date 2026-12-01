@@ -121,44 +121,46 @@ test('copies a summary of safe fields only', async ({ browser, baseURL, pageProb
   await expect(section).toContainText('Copied the diagnostics.');
   const copied = await host.page.evaluate(() => navigator.clipboard.readText());
   const lines = copied.trimEnd().split('\n');
-  expect(lines[0]).toBe('Driftless connection diagnostics');
-  expect(lines.map((line) => line.split(': ')[0])).toStrictEqual([
-    'Driftless connection diagnostics',
-    'Build',
-    'Collected',
-    'Role',
-    'Signaling',
-    'Peer connection',
-    'ICE connection',
-    'Data channel',
-    'Path',
-    'Local candidate type',
-    'Remote candidate type',
-    'Transport',
-    'Negotiation',
-    'TURN configuration',
-    'ICE transport policy',
-    'Transient disconnects recovered in place',
-    'Peer sessions lost',
-    'Last peer loss',
-    'Last loss detail',
-    'Last lost path',
-    'Recovery',
+  expect(copied.endsWith('\n')).toBe(true);
+  expect(new TextEncoder().encode(copied).length).toBeLessThanOrEqual(1024);
+  expect(lines.map((line) => line.split('=')[0])).toStrictEqual([
+    'format',
+    'build',
+    'membership',
+    'own_signaling',
+    'remote_signaling',
+    'peer',
+    'ice',
+    'channel',
+    'path',
+    'path_detail',
+    'turn',
+    'ice_policy',
+    'negotiations',
+    'in_place_recoveries',
+    'peer_losses',
+    'last_cause',
+    'recovery_exhausted',
+    'invite',
+    'social',
+    'send_limits',
+    'receive_drops',
+    'aggregate_failures',
+    'duration',
+    'last_failure',
   ]);
-  expect(lines.slice(-6)).toStrictEqual([
-    'Transient disconnects recovered in place: 0',
-    'Peer sessions lost: 0',
-    'Last peer loss: none',
-    'Last loss detail: none',
-    'Last lost path: none',
-    'Recovery: available',
-  ]);
-  expect(lines).toContain('Path: DIRECT');
-  expect(lines).toContain('Role: host');
-  expect(lines).toContain('Negotiation: 1 of 4');
-  // The collection time is the only line with digits and colons.
-  const withoutTime = lines.filter((line) => !line.startsWith('Collected: ')).join('\n');
-  expect(withoutTime).not.toMatch(ADDRESS_LIKE);
+  for (const line of [
+    'format=1',
+    'path=DIRECT',
+    'membership=host',
+    'negotiations=1',
+    'peer_losses=0',
+    'last_cause=none',
+    'recovery_exhausted=no',
+  ]) {
+    expect(lines).toContain(line);
+  }
+  expect(copied).not.toMatch(ADDRESS_LIKE);
   expect(copied).not.toMatch(SDP_OR_ICE);
   for (const value of [roomId, inviteSecret]) expect(copied).not.toContain(value);
 });

@@ -341,7 +341,7 @@ test('typed social is bidirectional before media, across mismatch, at Ready and 
   await guest.page
     .locator('input[type=file]')
     .setInputFiles({ name: 'mismatch.webm', mimeType: 'video/webm', buffer: webm });
-  await expect(panel(guest).getByText('Media does not match.', { exact: true })).toBeVisible();
+  await expect(panel(guest).getByText('These files do not match.', { exact: true })).toBeVisible();
   await wait(1200);
   await exchange(host, guest);
   await select(guest);

@@ -34,7 +34,7 @@ function match(controller: LocalSyncController) {
 describe('Local Sync setup accessibility and readiness UI', () => {
   it('empty/identity progress stays blocked and numeric updates are not live announcements', () => {
     const c = setup();
-    expect(screen.getByText('Choose a local video.')).toBeTruthy();
+    expect(screen.getByText('Select matching files, then choose Ready.')).toBeTruthy();
     act(() => {
       c.dispatch({ type: 'select', selectionId: localSelectionId, byteLength: 1 });
       c.dispatch({ type: 'progress', selectionId: localSelectionId, progress: 30 });
@@ -83,7 +83,7 @@ describe('Local Sync setup accessibility and readiness UI', () => {
         },
       });
     });
-    expect(screen.getByText('Media does not match.')).toBeTruthy();
+    expect(screen.getByText('These files do not match.')).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button').disabled).toBe(true);
   });
   it('current pair both-ready disappears immediately on playback failure', () => {
@@ -108,7 +108,7 @@ describe('Local Sync setup accessibility and readiness UI', () => {
       c.dispatch({ type: 'playback', selectionId: localSelectionId, status: 'error' });
     });
     expect(screen.queryByText('Both participants are ready.')).toBeNull();
-    expect(screen.getByText('Local video could not load. Choose another file.')).toBeTruthy();
+    expect(screen.getByText('This browser could not play the selected media.')).toBeTruthy();
   });
 });
 
@@ -119,7 +119,7 @@ it('Ready preparation rejection keeps Not Ready and shows sanitized alert', asyn
   fireEvent.click(screen.getByRole('button', { name: "I'm ready" }));
   await waitFor(() => {
     expect(screen.getByRole('alert').textContent).toBe(
-      'Could not prepare synchronized playback. Try Ready again.',
+      'Playback needs your action. Check the media and choose Ready again.',
     );
   });
   expect(h.sends.some((body) => body.type === 'READY')).toBe(false);

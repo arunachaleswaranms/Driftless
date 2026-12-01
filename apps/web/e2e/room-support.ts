@@ -11,8 +11,8 @@ import { expect, watchPage } from './support.ts';
 // BROWSER EVIDENCE only: every peer is a separate browser context in one
 // browser on one machine, with a local signaling service and no ICE server.
 
-export const CONNECTED = 'Peer data channel is connected.';
-export const WAITING = 'Room created. Waiting for a guest to join.';
+export const CONNECTED = 'Connected to the other participant.';
+export const WAITING = 'Waiting for a guest.';
 // Connection setup on a loaded development machine can take a few seconds;
 // this bound keeps a hung negotiation from passing silently.
 export const CONNECT_TIMEOUT_MS = 20_000;
@@ -300,7 +300,7 @@ export async function join(guest: Peer, roomId: string, inviteSecret: string): P
 
 export async function expectConnected(...peers: Peer[]): Promise<void> {
   for (const peer of peers) {
-    await expect(status(peer.page)).toHaveText(CONNECTED, { timeout: CONNECT_TIMEOUT_MS });
+    await expect(status(peer.page)).toHaveText(CONNECTED_STATUS, { timeout: CONNECT_TIMEOUT_MS });
   }
 }
 
@@ -434,7 +434,8 @@ export const OFFLINE_SOCKET_ERROR =
   /^console error: WebSocket connection to 'ws:\/\/localhost:4173\/v2\/signaling' failed: Error in connection establishment: net::ERR_INTERNET_DISCONNECTED$/;
 
 /** Ends with the connected status, with or without a restore notice. */
-export const CONNECTED_STATUS = /^(Connection restored\. )?Peer data channel is connected\.$/;
+export const CONNECTED_STATUS =
+  /^(Connected to the other participant\.|Peer connection restored\.|Peer reconnected\. Both participants need to select Ready again\.)$/;
 
 /** Every distinct status-line text the page has shown. */
 export function statusLog(peer: Peer): Promise<string[]> {

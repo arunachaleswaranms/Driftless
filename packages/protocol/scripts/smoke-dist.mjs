@@ -89,6 +89,7 @@ const EXPECTED_EXPORTS = [
   'utf8ByteLength',
   'CLIENT_PROTOCOL_CLOSE',
   'MAX_CHAT_TEXT_BYTES',
+  'hasUnsupportedChatCharacters',
   'isChatText',
   'REACTION_IDS',
   'RETIRED_SIGNALING_PATH',
@@ -97,6 +98,9 @@ const EXPECTED_EXPORTS = [
 
 assert.deepEqual(Object.keys(protocol).sort(), [...EXPECTED_EXPORTS].sort());
 assert.equal(protocol.PROTOCOL_VERSION, 2);
+assert.equal(protocol.hasUnsupportedChatCharacters('🙂\nשלום'), false);
+assert.equal(protocol.hasUnsupportedChatCharacters('a\u202Eb'), true);
+assert.equal(protocol.hasUnsupportedChatCharacters('\uD800'), true);
 
 const join = JSON.stringify({
   protocolVersion: 2,

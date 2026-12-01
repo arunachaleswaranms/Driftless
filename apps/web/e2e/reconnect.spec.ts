@@ -41,9 +41,9 @@ test.afterEach(async () => {
   await closePeers();
 });
 
-const SIGNALING_RECONNECTING = 'Peer data channel connected. Signaling is reconnecting…';
-const PEER_RECONNECTING = 'Peer data channel connected. The other participant is reconnecting…';
-const RECOVERING = 'Peer connection lost. Recovering…';
+const SIGNALING_RECONNECTING = 'Signaling is reconnecting. The peer connection is active.';
+const PEER_RECONNECTING = 'Signaling is reconnecting. The peer connection is active.';
+const RECOVERING = 'Recovering the peer connection…';
 
 async function connectedPair(
   browser: Parameters<typeof openPeer>[0],
@@ -167,7 +167,7 @@ test('resumes a lost guest signaling connection while the data channel stays ope
   await expectStatus(guest, CONNECTED_STATUS);
   await expectStatus(host, CONNECTED_STATUS);
   await expectResumed(guest, 1);
-  expect(await statusLog(guest)).toContain('Connection restored. Peer data channel is connected.');
+  expect(await statusLog(guest)).toContain('Connected to the other participant.');
 
   expectOneIdentity(guest, 'guest', 1);
   expectOneIdentity(host, 'host', 0);
@@ -262,7 +262,7 @@ test('recovers a failed data channel with a fresh peer connection, negotiation, 
     }
     const log = await statusLog(peer);
     expect(log).toContain(RECOVERING);
-    expect(log.at(-1)).toBe('Connection restored. Peer data channel is connected.');
+    expect(log.at(-1)).toBe('Peer reconnected. Both participants need to select Ready again.');
     expect(await storageSnapshot(peer.page)).toEqual(EMPTY_STORAGE);
   }
   // The host replaced the negotiation explicitly; the guest never offered.
@@ -286,8 +286,8 @@ test('recovers when signaling is lost and the data channel fails during the outa
   await expectStatus(guest, SIGNALING_RECONNECTING);
   await breakDataChannel(guest);
   // Both sides know the transport failed; neither can renegotiate yet.
-  await expectStatus(guest, 'Reconnecting to signaling…');
-  await expectStatus(host, 'The other participant is reconnecting…');
+  await expectStatus(guest, RECOVERING);
+  await expectStatus(host, RECOVERING);
   expect((await rtcState(host.page)).peerConnections).toHaveLength(1);
   expect((await rtcState(guest.page)).peerConnections).toHaveLength(1);
 
@@ -351,7 +351,7 @@ test('survives ten consecutive signaling reconnects in one room', async ({
 });
 
 const LEAVING = 'Leaving the room…';
-const LEFT = 'You left the room. You are not in a room.';
+const LEFT = 'You left the room.';
 
 /** The terminal-leave socket resumed only to send ROOM_LEAVE, without the secret. */
 function expectTerminalLeave(peer: Peer): void {
@@ -439,7 +439,7 @@ test('a host that leaves while reconnecting closes the room and invalidates the 
 
   await host.context.setOffline(false);
   await expectStatus(host, LEFT);
-  await expectStatus(guest, 'The host left. This room is closed. You are not in a room.');
+  await expectStatus(guest, 'The host left. This room is closed.');
   // The guest is not promoted.
   await expect(room(guest.page).getByRole('button', { name: 'Create room' })).toBeVisible();
   expectTerminalLeave(host);

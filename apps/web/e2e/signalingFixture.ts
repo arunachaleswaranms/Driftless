@@ -8,7 +8,11 @@ export const SIGNALING_PORT = Number(process.env.DRIFTLESS_E2E_SIGNALING_PORT ??
 export const SIGNALING_ORIGIN = `http://127.0.0.1:${String(SIGNALING_PORT)}`;
 
 /** Each browser test owns the real service and its independent admission budget. */
-export async function withSignaling(origin: string, run: () => Promise<void>): Promise<void> {
+export async function withSignaling(
+  origin: string,
+  run: () => Promise<void>,
+  observeLog?: (line: string) => void,
+): Promise<void> {
   const main = fileURLToPath(new URL('../../../services/signaling/dist/main.js', import.meta.url));
   const service = spawn(process.execPath, [main], {
     env: {
@@ -21,6 +25,7 @@ export async function withSignaling(origin: string, run: () => Promise<void>): P
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const lines = createInterface({ input: service.stdout });
+  if (observeLog !== undefined) lines.on('line', observeLog);
   const stopped = once(service, 'close');
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

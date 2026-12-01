@@ -102,7 +102,7 @@ test('connects a host and a guest over a real data channel and proves traffic bo
   // The interface states what is connected, and nothing more.
   for (const peer of [host, guest]) {
     const text = await room(peer.page).innerText();
-    expect(text).toContain('synchronized playback is not available');
+    expect(text).toContain('Select matching files, then choose Ready.');
     expect(text).not.toMatch(SDP_OR_ICE);
     expect(text).not.toMatch(/\b\d{1,3}(\.\d{1,3}){3}\b/);
     expect(text).not.toMatch(/synchronized playback is ready|Progressive Watch/i);
@@ -141,9 +141,9 @@ test('connects a host and a guest over a real data channel and proves traffic bo
 
   // Leave cleanly from both sides; everything is released.
   await room(guest.page).getByRole('button', { name: 'Leave room' }).click();
-  await expect(status(guest.page)).toHaveText('You left the room. You are not in a room.');
+  await expect(status(guest.page)).toHaveText('You left the room.');
   await room(host.page).getByRole('button', { name: 'Leave room' }).click();
-  await expect(status(host.page)).toHaveText('You left the room. You are not in a room.');
+  await expect(status(host.page)).toHaveText('You left the room.');
   for (const peer of [host, guest]) {
     const rtc = await rtcState(peer.page);
     expect(rtc.peerConnections.map((connection) => connection.connectionState)).toEqual(['closed']);
@@ -236,7 +236,7 @@ test('returns the host to waiting when the guest leaves, then connects a new gue
   const firstNegotiation = (await rtcState(host.page)).sent[0]?.negotiationId;
 
   await room(guest.page).getByRole('button', { name: 'Leave room' }).click();
-  await expect(status(guest.page)).toHaveText('You left the room. You are not in a room.');
+  await expect(status(guest.page)).toHaveText('You left the room.');
   await expect(status(host.page)).toHaveText(`The guest left. ${WAITING}`);
   for (const peer of [host, guest]) {
     const rtc = await rtcState(peer.page);
@@ -281,10 +281,8 @@ test('closes the room for the guest when the host leaves and invalidates the inv
   await expectConnected(host, guest);
 
   await room(host.page).getByRole('button', { name: 'Leave room' }).click();
-  await expect(status(host.page)).toHaveText('You left the room. You are not in a room.');
-  await expect(status(guest.page)).toHaveText(
-    'The host left. This room is closed. You are not in a room.',
-  );
+  await expect(status(host.page)).toHaveText('You left the room.');
+  await expect(status(guest.page)).toHaveText('The host left. This room is closed.');
   // The guest is not promoted: it is out of the room, with its peer closed.
   await expect(room(guest.page).getByRole('button', { name: 'Create room' })).toBeVisible();
   for (const peer of [host, guest]) {

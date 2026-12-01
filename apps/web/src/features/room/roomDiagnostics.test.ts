@@ -10,7 +10,7 @@ import {
   type RtcIceServer,
   type SessionId,
 } from '@driftless/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   FakeDataChannel,
   FakePeerConnection,
@@ -23,7 +23,6 @@ import {
   remoteCandidate,
   statsReport,
 } from '../../test/room.ts';
-import { diagnosticsText } from './diagnostics.ts';
 import type { IceTransportPolicyResult } from './iceServers.ts';
 import { HOST_RECOVERY_DELAY_MS } from './reconnectSchedule.ts';
 import { RoomController, type RoomState } from './roomController.ts';
@@ -228,7 +227,7 @@ function visible(harness: Harness): string {
   return [
     JSON.stringify(state),
     JSON.stringify(diagnostics),
-    diagnosticsText(diagnostics, { role: 'host', signaling: 'connected', build: 'test' }),
+    harness.controller.diagnosticReport(),
   ].join('\n');
 }
 
@@ -688,4 +687,135 @@ describe('connection diagnostics', () => {
     expect(diagnosticsNotifications).toBe(2);
     expect(roomNotifications).toBe(0);
   });
+});
+
+describe('P4-RES-03 current-generation statistics ownership', () => {
+  async function connected() {
+    const harness = await hostInRoom();
+    deliverConfig(harness, []);
+    await guestJoins(harness);
+    const first = await connectHost(harness);
+    return { harness, ...first };
+  }
+
+  it('runs one native read plus one coalesced follow-up during 100 clicks', async () => {
+    const { harness, pc } = await connected();
+    const { controller } = harness;
+    pc.stats = 'pending';
+    const sentBefore = harness.socket().sentText.length;
+    for (let i = 0; i < 100; i++) controller.refreshDiagnostics();
+    expect(pc.getStatsCalls).toBe(2);
+    expect(controller.getDiagnostics().status).toBe('collecting');
+    await pc.resolveStats(statsReport('host', 'host'));
+    expect(pc.getStatsCalls).toBe(3);
+    await pc.resolveStats(statsReport('relay', 'host'));
+    expect(controller.diagnosticReport()).toContain('path=TURN_RELAY\n');
+    expect(pc.getStatsCalls).toBe(3);
+    expect(harness.socket().sentText).toHaveLength(sentBefore);
+  });
+
+  it('does not overlap pending stats across peer replacement or publish the old native path', async () => {
+    const { harness, pc } = await connected();
+    const { controller } = harness;
+    pc.stats = 'pending';
+    controller.refreshDiagnostics();
+    controller.refreshDiagnostics();
+    pc.setConnectionState('failed');
+    await harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const next = harness.connection();
+    next.stats = 'pending';
+    await connectHost(harness);
+    for (let i = 0; i < 20; i++) controller.refreshDiagnostics();
+    expect(next.getStatsCalls).toBe(0);
+    await pc.resolveStats(statsReport('relay', 'relay'));
+    expect(next.getStatsCalls).toBe(1);
+    expect(pc.getStatsCalls).toBe(2);
+    expect(controller.diagnosticReport()).not.toContain('TURN_RELAY');
+    await next.resolveStats(statsReport('host', 'host'));
+    expect(controller.diagnosticReport()).toContain('path=DIRECT\n');
+    expect(next.getStatsCalls).toBe(1);
+  });
+
+  it('keeps the new peer current when an obsolete native read rejects', async () => {
+    const { harness, pc } = await connected();
+    const { controller } = harness;
+    let rejectRead: ((reason: Error) => void) | undefined;
+    vi.spyOn(pc, 'getStats').mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRead = reject;
+        }),
+    );
+    controller.refreshDiagnostics();
+    pc.setConnectionState('failed');
+    await harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const next = harness.connection();
+    next.stats = statsReport('host', 'host');
+    await connectHost(harness);
+    expect(next.getStatsCalls).toBe(0);
+    rejectRead?.(new Error('synthetic-old-stats-exception'));
+    await flush();
+    expect(next.getStatsCalls).toBe(1);
+    const report = controller.diagnosticReport();
+    expect(report).toContain('path=DIRECT\n');
+    expect(report).not.toContain('synthetic-old-stats-exception');
+  });
+
+  it('counts valid social drops and aggregate refusal separately from a native peer loss', async () => {
+    const { harness, pc, channel, negotiationId } = await connected();
+    const { controller } = harness;
+    expect(controller.diagnosticReport()).toContain('aggregate_failures=0\n');
+    const context = {
+      sessionId: SESSION_ID,
+      negotiationId,
+      senderId: GUEST_ID,
+      recipientId: HOST_ID,
+    };
+    for (let sequence = 2; sequence < 35; sequence += 1) {
+      channel.receive(
+        peerMessage('CHAT', { ...context, text: 'bounded diagnostic fixture' }, sequence),
+      );
+    }
+    expect(controller.diagnosticReport()).toContain('receive_drops=30\n');
+    expect(controller.diagnosticReport()).toContain('aggregate_failures=1\n');
+    expect(controller.diagnosticReport()).toContain('last_cause=policy\n');
+    expect(pc.closed).toBe(true);
+    await harness.timers.advance(HOST_RECOVERY_DELAY_MS);
+    const next = await connectHost(harness);
+    next.pc.setConnectionState('failed');
+    expect(controller.diagnosticReport()).toContain('aggregate_failures=1\n');
+  });
+
+  it.each(['leave', 'departure', 'expiry', 'shutdown'] as const)(
+    'clears pending work at %s and ignores its eventual settlement',
+    async (ending) => {
+      const { harness, pc } = await connected();
+      const { controller } = harness;
+      pc.stats = 'pending';
+      controller.refreshDiagnostics();
+      controller.refreshDiagnostics();
+      switch (ending) {
+        case 'leave':
+          controller.leaveRoom();
+          break;
+        case 'departure':
+          harness.socket().deliver({
+            type: 'ROOM_PARTICIPANT_LEFT',
+            payload: { participantId: GUEST_ID, reason: 'LEFT' },
+          });
+          break;
+        case 'expiry':
+          await harness.timers.advance(3_600_000);
+          break;
+        case 'shutdown':
+          controller.shutdown();
+          break;
+      }
+      const after = controller.diagnosticReport();
+      expect(after).toContain('path=none\n');
+      await pc.resolveStats(statsReport('relay', 'relay'));
+      expect(controller.diagnosticReport()).toBe(after);
+      expect(pc.getStatsCalls).toBe(2);
+    },
+  );
 });

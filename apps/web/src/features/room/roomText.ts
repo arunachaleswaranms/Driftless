@@ -1,131 +1,149 @@
-import type { PeerFailure } from './peerSession.ts';
-import type { PeerConnectionView, RoomNotice, RoomState } from './roomController.ts';
+import type { PeerView, RoomNotice, RoomState } from './roomController.ts';
 
-/** Information about how the room view last changed. */
-const INFO_NOTICES: Partial<Record<RoomNotice, string>> = {
-  left: 'You left the room.',
-  opening_cancelled: 'Room request cancelled.',
-  host_left: 'The host left. This room is closed.',
-  host_disconnected: 'The host disconnected, so the room is closed.',
-  host_timed_out: 'The host did not reconnect. This room is closed.',
-  room_expired: 'The room expired.',
-  guest_left: 'The guest left.',
-  guest_disconnected: 'The guest disconnected.',
-  guest_timed_out: 'The guest did not reconnect in time.',
-  guest_gone: 'The guest is no longer in the room.',
-  restored: 'Connection restored.',
-};
+type InRoom = Extract<RoomState, { phase: 'in-room' }>;
+type PeerPresentation = Omit<PeerView, 'participantId'>;
+export type RoomPresentation =
+  | Exclude<RoomState, InRoom>
+  | (Pick<InRoom, 'phase' | 'role' | 'signaling' | 'notice'> & {
+      readonly peer: PeerPresentation | null;
+      readonly roomId?: string;
+    });
 
-/**
- * Problems the user should act on. The text is fixed per notice: it never
- * contains anything received from the service or the peer.
- */
-const ERROR_NOTICES: Partial<Record<RoomNotice, string>> = {
-  signaling_lost:
-    'The connection to the signaling service was lost, and the peer connection was closed. Create or join a room to start again.',
-  session_unrecoverable:
-    'Could not restore the room. Ask the host for a new invite or create a room.',
-  connect_failed: 'Could not connect to the room service. Try again.',
-  protocol_error: 'The room connection received invalid data.',
-  version: 'This version cannot connect. Reload Driftless and try again.',
-  policy_end: 'The room connection ended after repeated connection errors.',
-  room_unavailable: 'Could not join this room. Check the invite or ask the host for a current one.',
-  room_full: 'Could not join this room. Check the invite or ask the host for a current one.',
-  rate_limited: 'Room service is busy. Try again later.',
-  request_rejected: 'The signaling service could not complete the request. Try again.',
-  invalid_join_details: 'Check the room ID and invite secret format.',
-  insecure_origin:
-    'Rooms need a secure connection. Open Driftless over HTTPS to create or join a room.',
-  invalid_ice_config: 'This build has an invalid STUN server setting, so rooms are unavailable.',
-};
-
-export function noticeError(notice: RoomNotice | null): string | null {
-  return notice === null ? null : (ERROR_NOTICES[notice] ?? null);
+/** The only identifier the room view needs is the host's shareable room ID. */
+export function presentRoom(state: RoomState): RoomPresentation {
+  if (state.phase !== 'in-room') return state;
+  const { phase, role, signaling, notice, peer } = state;
+  return {
+    phase,
+    role,
+    signaling,
+    notice,
+    peer:
+      peer === null
+        ? null
+        : {
+            connection: peer.connection,
+            signaling: peer.signaling,
+            failure: peer.failure,
+            restoration: peer.restoration ?? null,
+          },
+    ...(state.role === 'host' ? { roomId: state.roomId } : {}),
+  };
 }
 
-const PEER_STATUS: Readonly<Record<'host' | 'guest', Record<PeerConnectionView, string>>> = {
-  host: {
-    negotiating: 'A guest joined. Setting up the peer connection…',
-    connecting: 'Connecting to the guest…',
-    connected: 'Peer data channel is connected.',
-    interrupted: 'Peer connection interrupted.',
-    recovering: 'Peer connection lost. Recovering…',
-    failed: 'The peer connection to the guest could not be recovered.',
-  },
-  guest: {
-    negotiating: 'Joined the room. Setting up the peer connection…',
-    connecting: 'Connecting to the host…',
-    connected: 'Peer data channel is connected.',
-    interrupted: 'Peer connection interrupted.',
-    recovering: 'Peer connection lost. Recovering…',
-    failed: 'The peer connection to the host could not be recovered.',
-  },
+export const FAILURE_TEXT = {
+  ENTRY_FORMAT: 'Check the room ID and invite secret format.',
+  JOIN_UNAVAILABLE: 'Could not join this room. Check the invite or ask the host for a current one.',
+  SERVICE_BUSY: 'Room service is busy. Try again later.',
+  CONFIG_UNAVAILABLE: 'Room connections are unavailable here.',
+  CONNECT_FAILED: 'Could not connect to the room service. Try again.',
+  RESUME_ENDED: 'Could not restore the room. Ask the host for a new invite or create a room.',
+  EXPIRED: 'The room expired.',
+  HOST_LEFT: 'The host left. This room is closed.',
+  GUEST_LEFT: 'The guest left. Waiting for a guest.',
+  HOST_TIMEOUT: 'The host did not reconnect. This room is closed.',
+  GUEST_TIMEOUT: 'The guest did not reconnect. Waiting for a guest.',
+  PEER_RECOVERING: 'Recovering the peer connection…',
+  PEER_ENDED: 'Could not reconnect to the other participant. Leave and join a room again.',
+  PROTOCOL: 'The room connection received invalid data.',
+  VERSION: 'This version cannot connect. Reload Driftless and try again.',
+  SOCIAL_INPUT: 'Enter a message using up to 320 UTF-8 bytes.',
+  SOCIAL_BUSY: 'Connection busy. Try sending again.',
+  SOCIAL_LIMIT: 'Give it a moment before sending again.',
+  SOCIAL_OFF: 'Chat is unavailable while the peer reconnects.',
+  POLICY_END: 'The room connection ended after repeated connection errors.',
+  MEDIA_MISMATCH: 'These files do not match.',
+  MEDIA_ERROR: 'This browser could not play the selected media.',
+  PLAYBACK_ACTION: 'Playback needs your action. Check the media and choose Ready again.',
+  COPY_FAILED: 'Could not copy the diagnostics.',
+} as const;
+
+export type PublicFailure = keyof typeof FAILURE_TEXT;
+
+export const UNSUPPORTED_CHAT = 'This message contains unsupported characters.';
+export const INVITE_COPY_FAILED = 'Could not copy the invite. Reveal it to copy it manually.';
+
+const NOTICE_FAILURE: Record<RoomNotice, PublicFailure | null> = {
+  left: null,
+  opening_cancelled: null,
+  restored: null,
+  host_left: 'HOST_LEFT',
+  host_disconnected: 'HOST_LEFT',
+  host_timed_out: 'HOST_TIMEOUT',
+  room_expired: 'EXPIRED',
+  guest_left: 'GUEST_LEFT',
+  guest_disconnected: 'GUEST_LEFT',
+  guest_timed_out: 'GUEST_TIMEOUT',
+  guest_gone: 'GUEST_LEFT',
+  signaling_lost: 'RESUME_ENDED',
+  session_unrecoverable: 'RESUME_ENDED',
+  connect_failed: 'CONNECT_FAILED',
+  protocol_error: 'PROTOCOL',
+  version: 'VERSION',
+  policy_end: 'POLICY_END',
+  room_unavailable: 'JOIN_UNAVAILABLE',
+  room_full: 'JOIN_UNAVAILABLE',
+  rate_limited: 'SERVICE_BUSY',
+  request_rejected: 'CONNECT_FAILED',
+  invalid_join_details: 'ENTRY_FORMAT',
+  insecure_origin: 'CONFIG_UNAVAILABLE',
+  invalid_ice_config: 'CONFIG_UNAVAILABLE',
 };
 
-/**
- * One sentence for the live status region. It changes only on meaningful
- * transitions, never per ICE candidate or per reconnect attempt. It never
- * calls the room fully connected while either participant's signaling is
- * reconnecting.
- */
-export function statusText(state: RoomState): string {
+export function noticeFailure(notice: RoomNotice | null): PublicFailure | null {
+  return notice !== null && Object.hasOwn(NOTICE_FAILURE, notice) ? NOTICE_FAILURE[notice] : null;
+}
+
+export function noticeError(notice: RoomNotice | null): string | null {
+  const failure = noticeFailure(notice);
+  if (
+    failure === null ||
+    failure === 'HOST_LEFT' ||
+    failure === 'HOST_TIMEOUT' ||
+    failure === 'EXPIRED'
+  )
+    return null;
+  return FAILURE_TEXT[failure];
+}
+
+export function statusText(state: RoomPresentation, ready = false): string {
   switch (state.phase) {
     case 'idle': {
-      const info = state.notice === null ? undefined : INFO_NOTICES[state.notice];
-      return info === undefined ? 'Not in a room.' : `${info} You are not in a room.`;
+      const failure = noticeFailure(state.notice);
+      if (failure === 'HOST_LEFT' || failure === 'HOST_TIMEOUT' || failure === 'EXPIRED')
+        return FAILURE_TEXT[failure];
+      if (state.notice === 'left') return 'You left the room.';
+      if (state.notice === 'opening_cancelled') return 'Room request cancelled.';
+      return 'Not in a room.';
     }
     case 'opening':
-      return state.intent === 'create' ? 'Creating a room…' : 'Joining the room…';
+      return state.intent === 'create' ? 'Creating room…' : 'Joining room…';
     case 'leaving':
       return 'Leaving the room…';
     case 'in-room': {
       const { peer } = state;
-      const channelUp = peer?.connection === 'connected';
-      if (state.signaling === 'reconnecting') {
-        return channelUp
-          ? 'Peer data channel connected. Signaling is reconnecting…'
-          : 'Reconnecting to signaling…';
+      if (peer?.connection === 'failed') return FAILURE_TEXT.PEER_ENDED;
+      if (peer?.connection === 'interrupted') return 'Peer connection interrupted.';
+      if (peer?.connection === 'recovering') return FAILURE_TEXT.PEER_RECOVERING;
+      if (state.signaling === 'reconnecting' || peer?.signaling === 'reconnecting') {
+        return peer?.connection === 'connected'
+          ? 'Signaling is reconnecting. The peer connection is active.'
+          : 'Signaling is reconnecting.';
       }
       if (peer === null) {
-        const info = state.notice === null ? '' : `${INFO_NOTICES[state.notice] ?? ''} `;
-        return `${info}Room created. Waiting for a guest to join.`;
+        const failure = noticeFailure(state.notice);
+        if (failure === 'GUEST_LEFT' || failure === 'GUEST_TIMEOUT') return FAILURE_TEXT[failure];
+        return 'Waiting for a guest.';
       }
-      if (peer.signaling === 'reconnecting' && peer.connection !== 'failed') {
-        return channelUp
-          ? 'Peer data channel connected. The other participant is reconnecting…'
-          : 'The other participant is reconnecting…';
+      if (peer.connection === 'connected') {
+        if (peer.restoration === 'in_place') return 'Peer connection restored.';
+        if (peer.restoration === 'fresh' && !ready)
+          return 'Peer reconnected. Both participants need to select Ready again.';
+        return 'Connected to the other participant.';
       }
-      const text = PEER_STATUS[state.role][peer.connection];
-      return state.notice === 'restored' && channelUp ? `Connection restored. ${text}` : text;
+      return 'Connecting to the other participant…';
     }
+    default:
+      return 'Not in a room.';
   }
-}
-
-const PEER_FAILURES: Readonly<Record<PeerFailure, string>> = {
-  connection_failed: 'The two browsers could not connect to each other.',
-  connection_lost: 'The connection between the two browsers was lost.',
-  channel_closed: 'The peer data channel closed.',
-  negotiation_failed: 'The browsers could not agree on a connection.',
-  unexpected_channel:
-    'The other browser opened an unexpected channel, so the connection was closed.',
-  peer_protocol: 'The other browser sent an unexpected message, so the connection was closed.',
-  unsupported_protocol: 'This version cannot connect. Reload Driftless and try again.',
-  application_rate_limit: 'The peer connection received more messages than it could process.',
-  candidate_limit: 'The other browser sent too much connection data, so the connection was closed.',
-  signaling_unavailable: 'Connection details could not be sent through the signaling service.',
-  relay_unavailable:
-    'This build allows only relayed connections, and no relay server was available.',
-};
-
-/**
- * The alert for a peer connection that stopped recovering, with what the
- * user can do next.
- */
-export function peerFailureText(role: 'host' | 'guest', failure: PeerFailure | null): string {
-  const reason = failure === null ? 'The peer connection failed.' : PEER_FAILURES[failure];
-  const action =
-    role === 'host'
-      ? 'Driftless stopped trying to recover it. Leave the room to close it, or wait for the guest to leave and join again.'
-      : 'Driftless stopped trying to recover it. Leave the room, then join again to start a new connection.';
-  return `${reason} ${action}`;
 }

@@ -118,7 +118,8 @@ export type PeerFailure =
  * - `failed`: the connection state became `failed`.
  * - `closed`: the connection state became `closed` without the owner closing it.
  */
-export type ConnectionLossCause = 'disconnect_timeout' | 'failed' | 'closed';
+export type ConnectionLossCause =
+  'disconnect_timeout' | 'failed' | 'closed' | 'establishment_timeout';
 
 /**
  * How long a connection may stay `disconnected` before the session fails.
@@ -699,7 +700,7 @@ export class PeerSession {
   }
 
   setupExpired(): void {
-    this.#fail('connection_failed');
+    this.#fail('connection_failed', 'establishment_timeout');
   }
 
   /** Guest: accepts exactly one channel, the expected control channel. */

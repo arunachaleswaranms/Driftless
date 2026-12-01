@@ -27,7 +27,9 @@ type ReactionEntry = { readonly direction: Direction; readonly reaction: Reactio
 
 export interface SocialSnapshot {
   readonly available: boolean;
+  readonly interrupted: boolean;
   readonly pairGeneration: number;
+  readonly draftGeneration: number;
   readonly history: readonly ChatEntry[];
   readonly historyBytes: number;
   readonly reactions: readonly ReactionEntry[];
@@ -42,10 +44,12 @@ export interface SocialIntents {
   readonly getSnapshot: () => SocialSnapshot;
 }
 
-const EMPTY = (pairGeneration: number): SocialSnapshot =>
+const EMPTY = (pairGeneration: number, draftGeneration: number): SocialSnapshot =>
   Object.freeze({
     available: false,
+    interrupted: false,
     pairGeneration,
+    draftGeneration,
     history: Object.freeze([]),
     historyBytes: 0,
     reactions: Object.freeze([]),
@@ -63,7 +67,7 @@ export class SocialController implements SocialIntents {
   #pair: Pair | undefined;
   #transport: Transport | undefined;
   #interrupted = false;
-  #snapshot = EMPTY(0);
+  #snapshot = EMPTY(0, 0);
   #deadlines: number[] = [];
   #cancelExpiry: Cancel | undefined;
   #lastTime = 0;
@@ -90,14 +94,14 @@ export class SocialController implements SocialIntents {
     this.#transport = undefined;
     this.#interrupted = false;
     this.#resetReactions();
-    this.#publish(EMPTY(generation));
+    this.#publish(EMPTY(generation, this.#snapshot.draftGeneration + 1));
   }
 
   bind(transport: Transport, interrupted = false): void {
     if (this.#pair === undefined) return;
     this.#transport = transport;
     this.#interrupted = interrupted;
-    this.#update({ available: !interrupted, lastOutcome: null });
+    this.#update({ available: !interrupted, interrupted, lastOutcome: null });
   }
 
   detach(): void {
@@ -105,14 +109,25 @@ export class SocialController implements SocialIntents {
     this.#transport = undefined;
     this.#interrupted = false;
     this.#resetReactions();
-    this.#update({ available: false, reactions: Object.freeze([]), lastOutcome: null });
+    this.#update({
+      available: false,
+      interrupted: false,
+      draftGeneration: this.#snapshot.draftGeneration + 1,
+      reactions: Object.freeze([]),
+      lastOutcome: null,
+    });
   }
 
   interrupt(interrupted: boolean): void {
     if (this.#transport === undefined || this.#interrupted === interrupted) return;
     this.#interrupted = interrupted;
     this.#resetReactions();
-    this.#update({ available: !interrupted, reactions: Object.freeze([]), lastOutcome: null });
+    this.#update({
+      available: !interrupted,
+      interrupted,
+      reactions: Object.freeze([]),
+      lastOutcome: null,
+    });
   }
 
   receive(body: SocialBody): void {
@@ -139,6 +154,9 @@ export class SocialController implements SocialIntents {
     this.#expire(this.#now());
     return this.#snapshot;
   };
+
+  /** A pure read for projections. Reaction expiry remains owned by the timer. */
+  peekSnapshot = (): SocialSnapshot => this.#snapshot;
 
   sendChat = (text: string): SocialSendOutcome => {
     // CRLF can at most halve input length. Reject oversized input before a copy.

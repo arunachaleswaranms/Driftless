@@ -199,6 +199,10 @@ A malicious peer may impersonate authority, race state changes, falsify timestam
 
 Clock values and `sentAt` fields are observations, not trusted security assertions. Reconnect requires authenticated state reconciliation; queued messages from an old connection cannot be applied blindly.
 
+## Phase 4C presentation and diagnostic boundaries
+
+Chat renders as isolated text in the authenticated pair's bounded view. Social controls have only the typed chat and reaction intents. Draft ownership is cleared on terminal peer changes and room exit. Clipboard writes require a deliberate invite or diagnostic action. The report projects fixed allowlisted values and excludes credentials, internal identities, candidate addresses, media and user content. [Phase 4C privacy evidence](evidence/phase4c/2026-12-01-local-verification.md#combined-privacy-and-authorized-exposure)
+
 ## Media, Filename, and Path Safety
 
 Local paths must never be sent to peers or backend services. Filenames, if displayed or retained, are untrusted text: strip path semantics, normalize safely, escape in the UI, bound length, and never use a remote filename directly as a filesystem path or HTML value. Cache keys should use internal identifiers rather than participant-supplied paths.

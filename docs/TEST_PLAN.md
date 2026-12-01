@@ -231,6 +231,10 @@ The Phase 4B software gate adds the frozen canonical fixtures, deterministic arr
 
 The status vocabulary and target tiers live in [COMPATIBILITY.md](COMPATIBILITY.md). A combination moves to `SUPPORTED` only when its defined functional, network, device, security, and regression gates pass on recorded versions. `SPIKE ONLY` and `PARTIAL` must identify limitations and must not be marketed as support.
 
+## Phase 4C room UI and diagnostics
+
+Run the component, serializer and ownership fixtures with the web workspace. Run phase4c-ui.spec.ts against the built Chromium preview with one worker and zero retries. The focused repetitions cover both roles through signaling and RTC interruption, IME and native keyboard behavior, responsive accessibility, FIFO anchoring, and combined privacy across the UI, clipboard, storage and network. Run the complete Chromium suite and retain the Phase 4B loaded recovery matrix. [Phase 4C execution record](evidence/phase4c/2026-12-01-local-verification.md)
+
 ## Test Artifacts
 
 Future test reports should include the exact Git revision, configuration without secrets, browser/OS/device versions, media fixture provenance and characteristics, network topology and impairments, ICE path type, raw measurements, failures, and reviewer conclusion. Test media must be lawful, non-sensitive, minimal where possible, and excluded from Git when large or local-only.

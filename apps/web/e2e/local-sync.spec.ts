@@ -155,7 +155,7 @@ test('Local Sync byte mismatch with two playable fixtures blocks Ready', async (
   );
   for (const peer of [host, guest]) {
     await expect(
-      setupPanel(peer).getByText('Media does not match.', { exact: true }),
+      setupPanel(peer).getByText('These files do not match.', { exact: true }),
     ).toBeVisible();
     await expect(
       setupPanel(peer).getByRole('button', { name: "I'm ready", exact: true }),
@@ -180,7 +180,7 @@ test('Local Sync replacement invalidates both-ready and new matching bytes requi
       setupPanel(peer).getByText('Both participants are ready.', { exact: true }),
     ).toHaveCount(0);
     await expect(
-      setupPanel(peer).getByText('Media does not match.', { exact: true }),
+      setupPanel(peer).getByText('These files do not match.', { exact: true }),
     ).toBeVisible();
   }
   await select(host, 'matching-again.mp4');
@@ -334,7 +334,7 @@ test('Local Sync valid application flooding closes the receiver session and reco
   for (const peer of [host, guest]) {
     await expect.poll(() => peer.page.evaluate(() => window.rtcProbe.channels.length)).toBe(2);
     await expect(status(peer.page)).toHaveText(CONNECTED_STATUS, { timeout: 20_000 });
-    expect(await statusLog(peer)).toContain('Peer connection lost. Recovering…');
+    expect(await statusLog(peer)).toContain('Recovering the peer connection…');
     await expect(
       setupPanel(peer).getByText('Both participants are ready.', { exact: true }),
     ).toHaveCount(0);

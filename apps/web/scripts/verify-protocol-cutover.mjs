@@ -171,7 +171,7 @@ async function pageAt(browser, origin) {
   return page;
 }
 
-async function admit(browser, edge) {
+async function admit(browser, edge, version) {
   const host = await pageAt(browser, edge.origin);
   const guest = await pageAt(browser, edge.origin);
   await host.getByRole('button', { name: 'Create room' }).click();
@@ -189,7 +189,9 @@ async function admit(browser, edge) {
   await guest.getByLabel('Invite secret').fill(secret);
   await guest.getByRole('button', { name: 'Join room' }).click();
   for (const page of [host, guest]) {
-    await page.getByText('Peer data channel is connected.', { exact: true }).waitFor();
+    const status =
+      version === 1 ? 'Peer data channel is connected.' : 'Connected to the other participant.';
+    await page.getByText(status, { exact: true }).waitFor();
   }
   assert.equal(edge.service.roomCount, 1);
   return { host, guest, roomId, secret };
@@ -236,8 +238,8 @@ try {
     const old = await start(temp, temp);
     const next = await start(root, root);
     try {
-      const oldPair = await admit(browser, old);
-      const newPair = await admit(browser, next);
+      const oldPair = await admit(browser, old, 1);
+      const newPair = await admit(browser, next, 2);
       const oldHello = await oldPair.guest.evaluate(() => globalThis.compatWire.hello);
       const newHello = await newPair.guest.evaluate(() => globalThis.compatWire.hello);
       assert.equal(JSON.parse(oldHello).protocolVersion, 1);
@@ -260,7 +262,7 @@ try {
     const rollback = await start(temp, temp);
     try {
       assert.equal(rollback.service.roomCount, 0);
-      await admit(browser, rollback);
+      await admit(browser, rollback, 1);
     } finally {
       await rollback.close();
     }

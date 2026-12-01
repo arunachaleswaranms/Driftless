@@ -1,16 +1,11 @@
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import type { UnknownPathReason } from './connectionStats.ts';
-import {
-  PATH_TEXT,
-  TURN_TEXT,
-  diagnosticsText,
-  type ConnectionDiagnostics,
-  type DiagnosticsSignaling,
-} from './diagnostics.ts';
-import type { RoomController, RoomState } from './roomController.ts';
+import { PATH_TEXT, TURN_TEXT, type ConnectionDiagnostics } from './diagnostics.ts';
+import type { RoomController } from './roomController.ts';
 
-/** The revision this build was made from, or `unversioned`. */
-export const BUILD_REVISION: string = __DRIFTLESS_BUILD__;
+import { DIAGNOSTIC_BUILD } from './diagnosticReport.ts';
+import { FAILURE_TEXT, type RoomPresentation } from './roomText.ts';
+import type { useClipboardAction } from './useClipboardAction.ts';
 
 const UNKNOWN_TEXT: Readonly<Record<UnknownPathReason, string>> = {
   no_report: 'The browser reported no usable connection statistics.',
@@ -30,7 +25,8 @@ const STATUS_TEXT: Readonly<Record<ConnectionDiagnostics['status'], string>> = {
 
 interface ConnectionDiagnosticsViewProps {
   controller: RoomController;
-  state: Extract<RoomState, { phase: 'in-room' }>;
+  state: RoomPresentation;
+  copyAction: ReturnType<typeof useClipboardAction>;
 }
 
 /**
@@ -41,35 +37,16 @@ interface ConnectionDiagnosticsViewProps {
  * Statistics are read when a connection becomes connected and when Refresh
  * is pressed; there is no polling.
  */
-export function ConnectionDiagnosticsView({ controller, state }: ConnectionDiagnosticsViewProps) {
+export function ConnectionDiagnosticsView({
+  controller,
+  state,
+  copyAction,
+}: ConnectionDiagnosticsViewProps) {
   const diagnostics = useSyncExternalStore(
     controller.subscribeDiagnostics,
     controller.getDiagnostics,
   );
-  const [copyStatus, setCopyStatus] = useState('');
   const { path } = diagnostics;
-  const signaling: DiagnosticsSignaling = state.signaling;
-
-  function copy() {
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    const text = diagnosticsText(diagnostics, {
-      role: state.role,
-      signaling,
-      build: BUILD_REVISION,
-    });
-    if (clipboard === undefined) {
-      setCopyStatus('Could not copy the diagnostics.');
-      return;
-    }
-    clipboard.writeText(text).then(
-      () => {
-        setCopyStatus('Copied the diagnostics.');
-      },
-      () => {
-        setCopyStatus('Could not copy the diagnostics.');
-      },
-    );
-  }
 
   return (
     <details className="room-diagnostics">
@@ -81,7 +58,11 @@ export function ConnectionDiagnosticsView({ controller, state }: ConnectionDiagn
       <p className="room-note">{STATUS_TEXT[diagnostics.status]}</p>
       <dl className="room-facts">
         <Fact label="Signaling">
-          {state.signaling === 'connected' ? 'Connected' : 'Reconnecting'}
+          {state.phase !== 'in-room'
+            ? 'Not in a room'
+            : state.signaling === 'connected'
+              ? 'Connected'
+              : 'Reconnecting'}
         </Fact>
         <Fact label="Peer connection">{diagnostics.peerConnection ?? 'Not yet'}</Fact>
         <Fact label="ICE connection">{diagnostics.iceConnection ?? 'Not yet'}</Fact>
@@ -126,24 +107,36 @@ export function ConnectionDiagnosticsView({ controller, state }: ConnectionDiagn
         <Fact label="Recovery">
           {diagnostics.recovery.exhausted ? 'Stopped at its bound' : 'Available'}
         </Fact>
-        <Fact label="Build">{BUILD_REVISION}</Fact>
+        <Fact label="Build">{DIAGNOSTIC_BUILD}</Fact>
       </dl>
       <div className="room-actions">
         <button
           type="button"
           className="button button-secondary"
+          disabled={state.phase !== 'in-room'}
           onClick={() => {
             controller.refreshDiagnostics();
           }}
         >
           Refresh diagnostics
         </button>
-        <button type="button" className="button button-secondary" onClick={copy}>
+        <button
+          type="button"
+          className="button button-secondary"
+          aria-disabled={copyAction.busy}
+          onClick={() => {
+            void copyAction.copy(
+              controller.diagnosticReport,
+              'Copied the diagnostics.',
+              FAILURE_TEXT.COPY_FAILED,
+            );
+          }}
+        >
           Copy diagnostics
         </button>
       </div>
       <p className="room-note" aria-live="polite">
-        {copyStatus}
+        {copyAction.status}
       </p>
     </details>
   );

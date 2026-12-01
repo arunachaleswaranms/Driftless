@@ -27,7 +27,7 @@ Public forced-relay TURN and broader device and network coverage remain release 
 
 ### Mode A - Local Sync
 
-Each participant selects a local copy of the same video. Local Sync exchanges media identity, readiness, and host playback commands; no media file is transferred. Monotonic clock observation, heartbeat and guest drift correction are implemented through Phase 3C. The Phase 4B transport and browser state support chat and reactions. Their controls and presentation are planned for Phase 4C.
+Each participant selects a local copy of the same video. Local Sync exchanges media identity, readiness, and host playback commands; no media file is transferred. Monotonic clock observation, heartbeat and guest drift correction are implemented through Phase 3C. Phase 4C adds a room composer, ephemeral reactions and a bounded diagnostic export on top of the accepted Phase 4B peer transport. See the [implementation record](docs/PHASE4C_IMPLEMENTATION.md).
 
 **Implemented through Phase 3C:** independent local selection, bounded full-file identity, session-scoped identity exchange, match/mismatch, explicit readiness, host Play/Pause/Seek, and authoritative revisions. Both-ready establishes a paused host-position baseline; host heartbeats report authority and clock estimates for automatic guest drift correction.
 
@@ -132,7 +132,7 @@ The master planning document is retained unchanged under `docs/planning/` as the
 
 ## Roadmap summary
 
-Phase 4 — Room Reliability & UX is the next planned phase. Progressive Watch follows in Phase 5 (technical spike) and Phase 6 (productionization), before cross-browser hardening, three-person rooms, and v1.0 hardening. See the [roadmap](docs/ROADMAP.md) for the full sequence and exit gates.
+Phase 4 — Room Reliability & UX is in progress. Progressive Watch follows in Phase 5 (technical spike) and Phase 6 (productionization), before cross-browser hardening, three-person rooms, and v1.0 hardening. See the [roadmap](docs/ROADMAP.md) for the full sequence and exit gates.
 
 ## Contributing
 

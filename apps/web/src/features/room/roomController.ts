@@ -64,6 +64,14 @@ import {
 } from './signalingClient.ts';
 import { SocialController, type SocialIntents } from './socialController.ts';
 import type { SignalingUrlResult } from './signalingUrl.ts';
+import { makeDiagnosticReport } from './diagnosticReport.ts';
+import { mediaMatch } from '@driftless/sync-engine';
+import {
+  noticeFailure,
+  presentRoom,
+  type PublicFailure,
+  type RoomPresentation,
+} from './roomText.ts';
 
 /** Whether a participant's signaling connection is up or being resumed. */
 export type SignalingView = 'connected' | 'reconnecting';
@@ -83,6 +91,8 @@ export interface PeerView {
   readonly connection: PeerConnectionView;
   /** Why the latest peer session ended, if one did. */
   readonly failure: PeerFailure | null;
+  /** How a usable peer returned after a disruption. Presentation only. */
+  readonly restoration?: 'in_place' | 'fresh' | null;
 }
 
 /**
@@ -291,6 +301,7 @@ export class RoomController {
   /** Separate, so room-state subscribers are notified only of room-state changes. */
   readonly #diagnosticsListeners = new Set<() => void>();
   #state: RoomState = IDLE;
+  #roomView: RoomPresentation = IDLE;
   #opening:
     | {
         readonly deadline: RoomDeadline;
@@ -313,6 +324,7 @@ export class RoomController {
   #membership: Membership | undefined;
   #peer: PeerSession | undefined;
   #pairPolicyFailed = false;
+  #pairWasUsable = false;
   /** The latest negotiation the service holds for this guest membership, as known here. */
   #activeNegotiationId: NegotiationId | null = null;
   /**
@@ -359,8 +371,18 @@ export class RoomController {
   readonly #peerTurn = new WeakMap<PeerSession, TurnAvailability>();
 
   #diagnostics: ConnectionDiagnostics;
-  /** Increases whenever a snapshot is started or discarded, so a late one is dropped. */
+  /** Advances on peer disposal/replacement, while any native read still owns its slot. */
   #diagnosticsGeneration = 0;
+  #statsInFlight = false;
+  #statsRefreshPending = false;
+  #presentationGeneration = 0;
+  #inviteGeneration = 0;
+  #reportStartedAt: number | undefined;
+  #lastFailure: PublicFailure | null = null;
+  #lastMediaFailure: PublicFailure | null = null;
+  #sendLimits = 0;
+  #receiveDrops = 0;
+  #aggregateFailures = 0;
 
   constructor(options: RoomControllerOptions) {
     this.#options = options;
@@ -381,9 +403,52 @@ export class RoomController {
     this.#icePolicy = policy?.ok === true ? policy.policy : 'all';
     this.#rtcConfigSource = options.rtcConfigSource ?? 'none';
     this.#diagnostics = NO_DIAGNOSTICS(this.#icePolicy);
+    this.localSync.subscribe(this.#observeMediaFailure);
+    this.localSync.playback.subscribe(this.#observeMediaFailure);
   }
 
   getState = (): RoomState => this.#state;
+  getRoomView = (): RoomPresentation => this.#roomView;
+
+  getPresentationGeneration = (): number => this.#presentationGeneration;
+  getInviteGeneration = (): number => this.#inviteGeneration;
+  getSocialView = () => this.#social.peekSnapshot();
+
+  /** A read-only lease check for disclosure and observations, without lifecycle effects. */
+  canPresentRoom = (): boolean =>
+    this.#state.phase === 'in-room' && (this.#lease?.remaining(this.#time()) ?? 0) > 0;
+
+  notePresentationFailure = (failure: PublicFailure): void => {
+    if (this.#state.phase !== 'idle' || this.#state.notice === null) this.#lastFailure = failure;
+  };
+
+  #observeMediaFailure = (): void => {
+    if (this.#state.phase !== 'in-room') return;
+    const media = this.localSync.getState();
+    const failure =
+      this.localSync.playback.getState().error !== null
+        ? 'PLAYBACK_ACTION'
+        : media.local?.playback === 'error'
+          ? 'MEDIA_ERROR'
+          : mediaMatch(media) === 'mismatch'
+            ? 'MEDIA_MISMATCH'
+            : null;
+    if (failure !== null && failure !== this.#lastMediaFailure) this.#lastFailure = failure;
+    this.#lastMediaFailure = failure;
+  };
+
+  copyableInvite = (field: 'roomId' | 'inviteSecret'): string | undefined => {
+    const state = this.#state;
+    if (
+      !this.canPresentRoom() ||
+      state.phase !== 'in-room' ||
+      state.role !== 'host' ||
+      state.signaling !== 'connected' ||
+      state.peer?.signaling === 'reconnecting'
+    )
+      return undefined;
+    return state[field];
+  };
 
   /** Revalidates leases and deadlines when execution returns from suspension. */
   resumeFromSuspension(): void {
@@ -394,6 +459,7 @@ export class RoomController {
     if (this.#state.phase !== 'in-room' || !this.#checkSetup(now)) return;
     const peer = this.#peer;
     if (peer !== undefined && this.#checkPeer(peer, now)) peer.checkDisconnectDeadline(now);
+    this.#social.getSnapshot();
   }
 
   #time(): TimeSample {
@@ -591,11 +657,13 @@ export class RoomController {
    */
   refreshDiagnostics(): void {
     const peer = this.#peer;
-    if (peer === undefined) {
-      this.#resetDiagnostics();
+    if (peer === undefined || !this.canPresentRoom()) return;
+    if (this.#statsInFlight) {
+      this.#statsRefreshPending = true;
       return;
     }
-    const generation = ++this.#diagnosticsGeneration;
+    this.#statsInFlight = true;
+    const generation = this.#diagnosticsGeneration;
     const previous = this.#diagnostics;
     this.#setDiagnostics({
       ...this.#observeDiagnostics(peer),
@@ -604,19 +672,58 @@ export class RoomController {
       path: previous.path,
       collectedAt: previous.collectedAt,
     });
-    peer.getStats().then(
-      (report) => {
-        if (generation !== this.#diagnosticsGeneration || this.#peer !== peer) return;
+    void peer.getStats().then((report) => {
+      if (
+        generation === this.#diagnosticsGeneration &&
+        this.#peer === peer &&
+        this.canPresentRoom()
+      ) {
         this.#setDiagnostics({
           ...this.#observeDiagnostics(peer),
           status: 'ready',
           path: classifySelectedPath(report),
           collectedAt: this.#options.clock(),
         });
-      },
-      () => undefined,
-    );
+      }
+      this.#statsInFlight = false;
+      if (this.#statsRefreshPending) {
+        this.#statsRefreshPending = false;
+        this.refreshDiagnostics();
+      }
+    });
   }
+
+  diagnosticReport = (): string => {
+    const active = this.canPresentRoom();
+    const current = active ? this.#peer : undefined;
+    const observation = this.#observeDiagnostics(current);
+    const social = this.#social.peekSnapshot();
+    return makeDiagnosticReport({
+      state: this.#roomView,
+      active,
+      hasPeer: current !== undefined,
+      observation,
+      path:
+        current === undefined || this.#diagnostics.collectedAt === null
+          ? null
+          : this.#diagnostics.path,
+      negotiations: active ? this.#negotiationCount : 0,
+      social:
+        active && social.available
+          ? 'usable'
+          : active && social.interrupted
+            ? 'interrupted'
+            : 'off',
+      sendLimits: active ? this.#sendLimits : 0,
+      receiveDrops: active ? this.#receiveDrops : 0,
+      aggregateFailures: active ? this.#aggregateFailures : 0,
+      elapsed:
+        active && this.#reportStartedAt !== undefined
+          ? this.#time().monotonic - this.#reportStartedAt
+          : undefined,
+      lastFailure: this.#lastFailure,
+    });
+  };
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -1357,6 +1464,7 @@ export class RoomController {
       this.#unsentHostAttempts = 0;
       this.#recovering = false;
       this.#recoveryRequestedFor = undefined;
+      this.#setRecovery(NO_RECOVERY);
       current = {
         participantId: peer.participantId,
         signaling: 'connected',
@@ -1532,7 +1640,9 @@ export class RoomController {
         if (this.#checkPeer(peer)) this.#social.receive(body);
       },
       onSocialQuotaDrop: (type) => {
-        if (this.#checkPeer(peer)) this.#social.quotaDropped(type);
+        if (!this.#checkPeer(peer)) return;
+        this.#receiveDrops = Math.min(9999, this.#receiveDrops + 1);
+        this.#social.quotaDropped(type);
       },
       onStateChange: (peerState, failure, cause) => {
         if (this.#checkPeer(peer)) this.#peerStateChanged(peerState, failure, cause);
@@ -1546,11 +1656,14 @@ export class RoomController {
           state.peer !== null &&
           state.peer.connection === 'interrupted'
         ) {
-          this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'connected' } });
+          this.#setInRoom({
+            ...state,
+            peer: { ...state.peer, connection: 'connected', restoration: 'in_place' },
+          });
         }
         this.#setRecovery({
           ...this.#recovery,
-          transientRecovered: this.#recovery.transientRecovered + 1,
+          transientRecovered: Math.min(9999, this.#recovery.transientRecovered + 1),
         });
       },
       onDisconnectInterrupted: () => {
@@ -1558,7 +1671,10 @@ export class RoomController {
         this.#social.interrupt(true);
         const state = this.#state;
         if (state.phase === 'in-room' && state.peer?.connection === 'connected') {
-          this.#setInRoom({ ...state, peer: { ...state.peer, connection: 'interrupted' } });
+          this.#setInRoom({
+            ...state,
+            peer: { ...state.peer, connection: 'interrupted', restoration: null },
+          });
         }
       },
     });
@@ -1719,6 +1835,9 @@ export class RoomController {
    */
   #resetDiagnostics(): void {
     this.#diagnosticsGeneration += 1;
+    this.#statsRefreshPending = false;
+    this.#presentationGeneration += 1;
+    this.#inviteGeneration += 1;
     this.#setDiagnostics({
       ...this.#observeDiagnostics(this.#peer),
       status: 'none',
@@ -1747,6 +1866,9 @@ export class RoomController {
     const state = this.#state;
     if (state.phase !== 'in-room' || state.peer === null || peerState === 'closed') return;
     if (peerState === 'failed') {
+      if (failure === 'application_rate_limit') {
+        this.#aggregateFailures = Math.min(9999, this.#aggregateFailures + 1);
+      }
       if (failure === 'unsupported_protocol') {
         this.#leaveMembership('version');
         return;
@@ -1770,7 +1892,7 @@ export class RoomController {
       const path = this.#diagnostics.path.classification;
       this.#recovery = {
         ...this.#recovery,
-        sessionsLost: this.#recovery.sessionsLost + 1,
+        sessionsLost: Math.min(9999, this.#recovery.sessionsLost + 1),
         lastLoss: failure === undefined ? null : { failure, cause: cause ?? null, path },
       };
       // The failed session is discarded, never resurrected. A fresh one
@@ -1796,15 +1918,19 @@ export class RoomController {
       }
       return;
     }
+    const restoration = this.#recovering && this.#pairWasUsable ? 'fresh' : null;
     if (peerState === 'connected') {
       this.#clearSetup();
       this.#recovering = false;
       const peer = this.#peer;
       if (peer) {
-        this.#social.bind(
-          (body) => (this.#checkPeer(peer) ? peer.sendSocialMessage(body) : 'unavailable'),
-          peer.interrupted,
-        );
+        this.#social.bind((body) => {
+          if (!this.#checkPeer(peer)) return 'unavailable';
+          const result = peer.sendSocialMessage(body);
+          if (result === 'limited') this.#sendLimits = Math.min(9999, this.#sendLimits + 1);
+          return result;
+        }, peer.interrupted);
+        this.#pairWasUsable = true;
         this.localSync.setChannel(
           (body) => this.#checkPeer(peer) && peer.sendApplicationMessage(body),
         );
@@ -1821,7 +1947,14 @@ export class RoomController {
         : peerState !== 'connected' && this.#recovering
           ? 'recovering'
           : peerState;
-    this.#setInRoom({ ...state, peer: { ...state.peer, connection } });
+    this.#setInRoom({
+      ...state,
+      peer: {
+        ...state.peer,
+        connection,
+        restoration: connection === 'connected' ? restoration : null,
+      },
+    });
     // One snapshot per connected session, including each recovered one.
     if (peerState === 'connected') this.refreshDiagnostics();
   }
@@ -1967,7 +2100,23 @@ export class RoomController {
 
   #setState(state: RoomState): void {
     if (state === this.#state) return;
+    const previous = this.#state;
     this.#state = state;
+    if (previous.phase !== state.phase) {
+      this.#presentationGeneration += 1;
+      this.#inviteGeneration += 1;
+      this.#reportStartedAt = state.phase === 'in-room' ? this.#time().monotonic : undefined;
+      if (state.phase === 'opening' || state === IDLE) this.#lastFailure = null;
+      if (state.phase !== 'in-room') this.#lastMediaFailure = null;
+      if (state.phase === 'idle' && state.notice === 'left') this.#lastFailure = null;
+    }
+    if (
+      previous.phase === 'in-room' &&
+      state.phase === 'in-room' &&
+      (previous.signaling !== state.signaling || previous.peer?.signaling !== state.peer?.signaling)
+    ) {
+      this.#inviteGeneration += 1;
+    }
     const membership = this.#membership;
     const remote = state.phase === 'in-room' ? state.peer?.participantId : undefined;
     if (
@@ -1982,7 +2131,32 @@ export class RoomController {
       )
     ) {
       this.#pairPolicyFailed = false;
+      this.#pairWasUsable = false;
+      this.#sendLimits = 0;
+      this.#receiveDrops = 0;
+      this.#aggregateFailures = 0;
+      this.#presentationGeneration += 1;
+      this.#inviteGeneration += 1;
+      this.#lastFailure = null;
     }
+    if (
+      state.phase !== 'opening' &&
+      (previous.phase === 'opening' ||
+        state.notice !== previous.notice ||
+        previous.phase !== state.phase)
+    ) {
+      this.#lastFailure = noticeFailure(state.notice ?? null) ?? this.#lastFailure;
+    }
+    if (
+      state.phase === 'in-room' &&
+      state.peer?.connection !==
+        (previous.phase === 'in-room' ? previous.peer?.connection : undefined)
+    ) {
+      if (state.peer?.connection === 'failed') this.#lastFailure = 'PEER_ENDED';
+      if (state.peer?.connection === 'recovering')
+        this.#lastFailure = state.peer.failure === 'peer_protocol' ? 'PROTOCOL' : 'PEER_RECOVERING';
+    }
+    this.#roomView = presentRoom(state);
     for (const listener of [...this.#listeners]) listener();
   }
 }

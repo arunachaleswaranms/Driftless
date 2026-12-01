@@ -626,6 +626,7 @@ describe('host negotiation', () => {
       signaling: 'connected',
       connection: 'connected',
       failure: null,
+      restoration: null,
     });
     // Signaling sequences keep increasing across room and negotiation messages.
     const sequences = harness.socket().sent.map((message) => message.sequence);

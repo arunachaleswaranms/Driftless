@@ -156,6 +156,10 @@ Local Sync heartbeat     SYNC on the peer data channel (500 ms), unchanged and i
 
 Signaling-only loss is unchanged: a healthy data channel keeps Local Sync, playback, Ready identities, revision, and SYNC running while signaling resumes. Signaling-only recovery has automated evidence. The 2026-11-29 physical requalification passed with fresh-peer recovery after a cellular outage. See the [Phase 3 qualification record](PHASE3_QUALIFICATION.md#final-usb-cellular-requalification--2026-11-29).
 
+## Phase 4C room presentation
+
+RoomController projects trusted room state independently from the active Local Sync controller. The social view consumes typed intents and one bounded current subscription. The composer owns a single draft across temporary interruptions. Terminal peer changes and pair departure fence the previous view. Diagnostics observe the current generation with single-flight statistics and a fixed 24-field clipboard report. [Phase 4C implementation](PHASE4C_IMPLEMENTATION.md)
+
 ## Web Client Components
 
 ```text

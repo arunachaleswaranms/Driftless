@@ -102,7 +102,7 @@ export {
   type SocialBody,
   type SocialMessage,
 } from './messages.js';
-export { isChatText, MAX_CHAT_TEXT_BYTES } from './socialText.js';
+export { hasUnsupportedChatCharacters, isChatText, MAX_CHAT_TEXT_BYTES } from './socialText.js';
 export {
   parseClientMessage,
   parsePeerMessage,

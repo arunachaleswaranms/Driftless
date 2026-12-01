@@ -920,7 +920,7 @@ describe('signaling reconnect with a working data channel', () => {
     expect(reconnecting.signaling).toBe('reconnecting');
     expect(reconnecting.peer?.connection).toBe('connected');
     expect(statusText(reconnecting)).toBe(
-      'Peer data channel connected. Signaling is reconnecting…',
+      'Signaling is reconnecting. The peer connection is active.',
     );
     expect(pc.closed).toBe(false);
     expect(channel.closed).toBe(false);
@@ -957,7 +957,7 @@ describe('signaling reconnect with a working data channel', () => {
       notice: 'restored',
       peer: { participantId: GUEST_ID, connection: 'connected', signaling: 'connected' },
     });
-    expect(statusText(restored)).toBe('Connection restored. Peer data channel is connected.');
+    expect(statusText(restored)).toBe('Connected to the other participant.');
     // The same peer connection and channel, with no new negotiation.
     expect(harness.connections).toHaveLength(1);
     expect(pc.closed).toBe(false);
@@ -1260,9 +1260,7 @@ describe('reconciliation with the service snapshot', () => {
     });
     await flush();
     expect(harness.connections).toHaveLength(1);
-    expect(statusText(harness.controller.getState())).toBe(
-      'The other participant is reconnecting…',
-    );
+    expect(statusText(harness.controller.getState())).toBe('Recovering the peer connection…');
     socket.deliver({
       type: 'ROOM_PARTICIPANT_CONNECTION',
       payload: {
@@ -1314,9 +1312,7 @@ describe('reconciliation with the service snapshot', () => {
     expect(away.pc.closed).toBe(true);
     const alone = inRoom(away.harness.controller.getState());
     expect(alone.peer).toBeNull();
-    expect(statusText(alone)).toBe(
-      'The guest is no longer in the room. Room created. Waiting for a guest to join.',
-    );
+    expect(statusText(alone)).toBe('The guest left. Waiting for a guest.');
 
     const replaced = await connectedHost();
     replaced.harness.socket().drop();
@@ -1348,9 +1344,7 @@ describe('the other participant reconnecting', () => {
     });
     const away = inRoom(harness.controller.getState());
     expect(away.peer?.signaling).toBe('reconnecting');
-    expect(statusText(away)).toBe(
-      'Peer data channel connected. The other participant is reconnecting…',
-    );
+    expect(statusText(away)).toBe('Signaling is reconnecting. The peer connection is active.');
     harness.socket().deliver({
       type: 'ROOM_PARTICIPANT_CONNECTION',
       payload: {
@@ -1407,7 +1401,7 @@ describe('the other participant reconnecting', () => {
       .deliver({ type: 'ROOM_CLOSED', payload: { reason: 'HOST_RECONNECT_TIMEOUT' } });
     expect(pc.closed).toBe(true);
     expect(statusText(harness.controller.getState())).toBe(
-      'The host did not reconnect. This room is closed. You are not in a room.',
+      'The host did not reconnect. This room is closed.',
     );
   });
 
@@ -1419,7 +1413,7 @@ describe('the other participant reconnecting', () => {
     });
     expect(pc.closed).toBe(true);
     expect(statusText(harness.controller.getState())).toBe(
-      'The guest did not reconnect in time. Room created. Waiting for a guest to join.',
+      'The guest did not reconnect. Waiting for a guest.',
     );
   });
 });
@@ -1430,7 +1424,7 @@ describe('peer transport recovery', () => {
     pc.setConnectionState('failed');
     expect(pc.closed).toBe(true);
     expect(channel.closed).toBe(true);
-    expect(statusText(harness.controller.getState())).toBe('Peer connection lost. Recovering…');
+    expect(statusText(harness.controller.getState())).toBe('Recovering the peer connection…');
     // Unprompted, the host waits briefly before it offers.
     expect(harness.timers.pendingDelays).toStrictEqual([3_600_000, 12_000, HOST_RECOVERY_DELAY_MS]);
     await harness.timers.advance(HOST_RECOVERY_DELAY_MS - 1);
@@ -1623,7 +1617,9 @@ describe('peer transport recovery', () => {
     expect(harness.connections).toHaveLength(MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT);
     const failed = inRoom(harness.controller.getState());
     expect(failed.peer?.connection).toBe('failed');
-    expect(statusText(failed)).toBe('The peer connection to the guest could not be recovered.');
+    expect(statusText(failed)).toBe(
+      'Could not reconnect to the other participant. Leave and join a room again.',
+    );
     expect(harness.controller.getDiagnostics().recovery).toMatchObject({
       sessionsLost: MAX_NEGOTIATIONS_WITHOUT_ESTABLISHMENT,
       lastLoss: { failure: 'connection_failed', cause: 'failed' },

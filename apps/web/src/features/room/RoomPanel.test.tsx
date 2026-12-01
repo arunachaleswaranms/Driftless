@@ -49,6 +49,7 @@ function setup() {
     createNegotiationId: () => 'N'.repeat(24) as NegotiationId,
     proveResume: fakeProver().prove,
     clock: () => 0,
+    monotonicClock: () => timers.now,
     timers,
   });
   const view = render(<RoomPanel controller={controller} />);
@@ -61,8 +62,7 @@ function setup() {
   return { controller, sockets, connections, view, region, socket, timers };
 }
 
-async function createdRoom() {
-  const harness = setup();
+async function createdRoom(harness = setup()) {
   fireEvent.click(within(harness.region).getByRole('button', { name: 'Create room' }));
   await act(async () => {
     harness.socket().open();
@@ -132,7 +132,7 @@ describe('RoomPanel', () => {
   it('shows the host invite masked, reveals it on request, and states the role', async () => {
     const { region } = await createdRoom();
     expect(within(region).getByRole('status', { name: 'Room connection status' }).textContent).toBe(
-      'Room created. Waiting for a guest to join.',
+      'Waiting for a guest.',
     );
     const invite = within(region).getByRole('group', { name: 'Invite' });
     expect(invite.textContent).toContain(ROOM_ID);
@@ -181,7 +181,7 @@ describe('RoomPanel', () => {
     fireEvent.change(within(region).getByLabelText('Invite secret'), { target: { value: SECRET } });
     fireEvent.click(within(region).getByRole('button', { name: 'Join room' }));
     expect(within(region).getByRole('status', { name: 'Room connection status' }).textContent).toBe(
-      'Joining the room…',
+      'Joining room…',
     );
     await act(async () => {
       socket().open();
@@ -204,7 +204,7 @@ describe('RoomPanel', () => {
     expect(within(region).getByLabelText<HTMLInputElement>('Room ID').value).toBe('');
   });
 
-  it('shows connection progress and recovery as text, alerting only when recovery stops', async () => {
+  it('shows connection progress and the fixed exhausted-recovery action', async () => {
     const { region, socket, connections, timers } = await createdRoom();
     act(() => {
       socket().deliver({
@@ -213,7 +213,7 @@ describe('RoomPanel', () => {
       });
     });
     expect(within(region).getByRole('status', { name: 'Room connection status' }).textContent).toBe(
-      'A guest joined. Setting up the peer connection…',
+      'Connecting to the other participant…',
     );
     expect(region.textContent).toContain('Setting up');
     for (let index = 0; index < 4; index += 1) {
@@ -224,17 +224,15 @@ describe('RoomPanel', () => {
       if (index < 3) {
         expect(
           within(region).getByRole('status', { name: 'Room connection status' }).textContent,
-        ).toBe('Peer connection lost. Recovering…');
+        ).toBe('Recovering the peer connection…');
         expect(region.textContent).toContain('Recovering');
         expect(within(region).queryByRole('alert')).toBeNull();
       }
     }
     expect(within(region).getByRole('status', { name: 'Room connection status' }).textContent).toBe(
-      'The peer connection to the guest could not be recovered.',
+      'Could not reconnect to the other participant. Leave and join a room again.',
     );
-    expect(within(region).getByRole('alert').textContent).toContain(
-      'Driftless stopped trying to recover it.',
-    );
+    expect(within(region).queryByRole('alert')).toBeNull();
     expect(region.textContent).toContain('Failed');
     expect(within(region).getByRole('button', { name: 'Leave room' })).toBeDefined();
   });
@@ -245,7 +243,7 @@ describe('RoomPanel', () => {
     act(() => {
       socket().drop();
     });
-    expect(status.textContent).toBe('Reconnecting to signaling…');
+    expect(status.textContent).toBe('Signaling is reconnecting.');
     expect(region.textContent).toContain('Reconnecting');
     // Retries change nothing on the page: no attempt counts or timers are shown.
     await act(async () => {
@@ -254,7 +252,7 @@ describe('RoomPanel', () => {
       await flush();
       await timers.advance(250);
     });
-    expect(status.textContent).toBe('Reconnecting to signaling…');
+    expect(status.textContent).toBe('Signaling is reconnecting.');
     expect(region.textContent).not.toMatch(/attempt|challenge|proof|\d+\s*ms/i);
     fireEvent.click(within(region).getByRole('button', { name: 'Leave room' }));
     // The leave is being made authoritative; the room controls are gone.
@@ -269,7 +267,7 @@ describe('RoomPanel', () => {
         await flush();
       }
     });
-    expect(status.textContent).toBe('You left the room. You are not in a room.');
+    expect(status.textContent).toBe('You left the room.');
     expect(within(region).queryByRole('alert')).toBeNull();
     expect(timers.pendingCount).toBe(0);
   });
@@ -301,7 +299,7 @@ describe('RoomPanel', () => {
       socket().deliver({ type: 'ROOM_LEFT', payload: {} });
     });
     expect(within(region).getByRole('status', { name: 'Room connection status' }).textContent).toBe(
-      'You left the room. You are not in a room.',
+      'You left the room.',
     );
     expect(view.container.innerHTML).not.toContain(SECRET);
     expect(view.container.innerHTML).not.toContain(ROOM_ID);
@@ -358,7 +356,7 @@ describe('connection diagnostics', () => {
       channel.receive(peerMessage('PEER_READY', fromGuest, 1));
       await flush();
     });
-    return { ...harness, pc };
+    return { ...harness, pc, channel, fromGuest };
   }
 
   function details(region: HTMLElement): HTMLDetailsElement {
@@ -368,9 +366,9 @@ describe('connection diagnostics', () => {
     return element;
   }
 
-  it('is a collapsed section that appears only in a room', async () => {
+  it('remains collapsed by default and is available before and during a room', async () => {
     const harness = setup();
-    expect(within(harness.region).queryByText('Connection diagnostics')).toBeNull();
+    expect(details(harness.region).open).toBe(false);
     harness.view.unmount();
     const room = await createdRoom();
     const section = details(room.region);
@@ -422,17 +420,272 @@ describe('connection diagnostics', () => {
     });
     expect(copied).toHaveLength(1);
     const [text = ''] = copied;
-    expect(text).toMatch(/^Driftless connection diagnostics\n/);
-    expect(text).toContain('Path: TURN_RELAY\n');
-    expect(text).toContain('Local candidate type: relay\n');
-    expect(text).toContain('Remote candidate type: srflx\n');
-    expect(text).toContain('Relay protocol: tcp\n');
-    expect(text).toContain('Negotiation: 1 of 4\n');
-    expect(text).toContain('Role: host\n');
+    expect(text).toMatch(/^format=1\n/);
+    expect(text).toContain('path=TURN_RELAY\n');
+    expect(text).toContain('path_detail=udp\n');
+    expect(text).toContain('negotiations=1\n');
+    expect(text).toContain('membership=host\n');
+    expect(text).toContain('peer=usable\n');
+    expect(text).not.toMatch(/candidate type|relay protocol|Collected:/i);
     for (const value of [...STATS_ADDRESSES, SECRET, RESUME_SECRET, ROOM_ID, HOST_ID, GUEST_ID]) {
       expect(text).not.toContain(value);
     }
     expect(text).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
     expect(within(region).getByText('Copied the diagnostics.')).toBeDefined();
+  });
+  it('bounds and independently fences both clipboard surfaces on departure and a fresh room', async () => {
+    const pending: { text: string; finish: () => void; deny: (reason: Error) => void }[] = [];
+    const write = vi.fn(
+      (text: string) =>
+        new Promise<void>((finish, deny) => {
+          pending.push({ text, finish, deny });
+        }),
+    );
+    stubClipboard(write);
+    const { region, socket, controller } = await connectedHost();
+    const diagnostics = within(details(region)).getByRole('button', { name: 'Copy diagnostics' });
+    const invite = within(region).getByRole('button', { name: 'Copy invite secret' });
+    expect(write).toHaveBeenCalledTimes(0);
+    for (let click = 0; click < 25; click += 1) {
+      fireEvent.click(invite);
+      fireEvent.click(diagnostics);
+    }
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(pending[0]?.text).toBe(SECRET);
+    expect(pending[1]?.text).toContain('membership=host\n');
+    expect(pending[1]?.text).not.toContain(SECRET);
+    act(() => {
+      socket().deliver({
+        type: 'ROOM_PARTICIPANT_LEFT',
+        payload: { participantId: GUEST_ID, reason: 'LEFT' },
+      });
+    });
+    fireEvent.click(invite);
+    fireEvent.click(diagnostics);
+    expect(write).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      pending[0]?.finish();
+      pending[1]?.deny(new Error('synthetic rejected clipboard exception'));
+      await flush();
+    });
+    expect(region.textContent).not.toMatch(
+      /Copied the invite secret|Could not copy the diagnostics|synthetic rejected/,
+    );
+    fireEvent.click(diagnostics);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(pending[2]?.text).toContain('membership=waiting_host\n');
+    act(() => {
+      controller.shutdown();
+    });
+    fireEvent.click(within(region).getByRole('button', { name: 'Create room' }));
+    await act(async () => {
+      pending[2]?.finish();
+      await flush();
+    });
+    expect(region.textContent).not.toContain('Copied the diagnostics.');
+  });
+
+  it.each(['peer failure', 'expiry', 'leave'] as const)(
+    'discards stale clipboard completion after %s',
+    async (boundary) => {
+      const pending: (() => void)[] = [];
+      const write = vi.fn(
+        () =>
+          new Promise<void>((finish) => {
+            pending.push(finish);
+          }),
+      );
+      stubClipboard(write);
+      const { region, socket, controller, pc } = await connectedHost();
+      fireEvent.click(within(details(region)).getByRole('button', { name: 'Copy diagnostics' }));
+      fireEvent.click(within(region).getByRole('button', { name: 'Copy invite secret' }));
+      expect(write).toHaveBeenCalledTimes(2);
+      act(() => {
+        if (boundary === 'peer failure') pc.setConnectionState('failed');
+        else if (boundary === 'expiry')
+          socket().deliver({ type: 'ROOM_CLOSED', payload: { reason: 'EXPIRED' } });
+        else controller.leaveRoom();
+      });
+      await act(async () => {
+        for (const finish of pending) finish();
+        await flush();
+      });
+      expect(region.textContent).not.toContain('Copied the diagnostics.');
+      expect(region.textContent).not.toContain('Copied the invite secret.');
+      expect(write).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('maps a synchronous clipboard exception to fixed diagnostics feedback', async () => {
+    stubClipboard(() => {
+      throw new Error('private synthetic exception');
+    });
+    const { region, controller } = await connectedHost();
+    const diagnostics = within(details(region)).getByRole('button', { name: 'Copy diagnostics' });
+    fireEvent.click(diagnostics);
+    expect(region.textContent).toContain('Could not copy the diagnostics.');
+    expect(region.textContent).not.toContain('private synthetic exception');
+    expect(controller.diagnosticReport()).toContain('last_failure=COPY_FAILED\n');
+  });
+
+  it('preserves the editable draft across busy, limit and transient refusal and clears it on terminal peer failure', async () => {
+    const { region, controller, channel, pc } = await connectedHost();
+    const text = within(region).getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const button = within(region).getByRole('button', { name: /^Send$/ });
+    const feedback = () => region.querySelector('#room-chat-feedback')?.textContent;
+    fireEvent.change(text, { target: { value: 'x\uD800' } });
+    fireEvent.click(button);
+    expect(feedback()).toBe('This message contains unsupported characters.');
+    expect(controller.getSocialView().history).toHaveLength(0);
+    const before = channel.sent.length;
+    channel.bufferedAmount = 1;
+    fireEvent.change(text, { target: { value: 'retry me' } });
+    fireEvent.click(button);
+    expect(feedback()).toBe('Connection busy. Try sending again.');
+    expect(text.value).toBe('retry me');
+    expect(channel.sent).toHaveLength(before);
+    channel.bufferedAmount = 0;
+    fireEvent.click(button);
+    expect(feedback()).toBe('Handed to connection.');
+    expect(text.value).toBe('');
+    fireEvent.change(text, { target: { value: 'second' } });
+    fireEvent.keyDown(text, { key: 'Enter' });
+    fireEvent.change(text, { target: { value: 'limited' } });
+    fireEvent.click(button);
+    expect(feedback()).toBe('Give it a moment before sending again.');
+    expect(text.value).toBe('limited');
+    expect(channel.sent).toHaveLength(before + 2);
+    expect(controller.diagnosticReport()).toContain('send_limits=1\n');
+    act(() => {
+      pc.setConnectionState('disconnected');
+    });
+    fireEvent.keyDown(text, { key: 'Enter' });
+    expect(text.value).toBe('limited');
+    expect(controller.getSocialView().history).toHaveLength(2);
+    act(() => {
+      pc.setConnectionState('connected');
+    });
+    // Terminal transport failure clears the old draft and only keeps paired history.
+    act(() => {
+      pc.setConnectionState('failed');
+    });
+    expect(text.value).toBe('');
+    expect(feedback()).toBe('');
+    expect(controller.getSocialView().history).toHaveLength(2);
+  });
+
+  it('reports a native send failure through peer recovery without appending or replaying', async () => {
+    const { region, controller, channel } = await connectedHost();
+    const text = within(region).getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+    const button = within(region).getByRole('button', { name: /^Send$/ });
+    const send = vi.spyOn(channel, 'send').mockImplementationOnce(() => {
+      throw new Error('synthetic native send failure');
+    });
+    fireEvent.change(text, { target: { value: 'native handoff refusal' } });
+    fireEvent.click(button);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(text.value).toBe('');
+    expect(controller.getSocialView().history).toHaveLength(0);
+    expect(region.textContent).toContain('Recovering the peer connection…');
+    expect(region.textContent).not.toMatch(/Handed to connection|synthetic native send failure/);
+  });
+
+  it('coalesces current social publications and both live announcements at their ceilings', async () => {
+    const { region, channel, fromGuest, socket, timers, controller } = await connectedHost();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    let scheduled: FrameRequestCallback | undefined;
+    let frames = 0;
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      scheduled = callback;
+      return ++frames;
+    });
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {
+      scheduled = undefined;
+    });
+    function publishFrame() {
+      const callback = scheduled;
+      scheduled = undefined;
+      callback?.(performance.now());
+    }
+    onTestFinished(() => {
+      raf.mockRestore();
+      cancel.mockRestore();
+      vi.useRealTimers();
+    });
+    const chatActivity = within(region).getByRole('status', { name: 'Chat activity' });
+    const reactionActivity = within(region).getByRole('status', { name: 'Reaction activity' });
+    act(() => {
+      channel.receive(peerMessage('CHAT', { ...fromGuest, text: 'First' }, 2));
+      channel.receive(peerMessage('CHAT', { ...fromGuest, text: 'Second' }, 3));
+      channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'heart' }, 4));
+    });
+    expect(raf).toHaveBeenCalledTimes(1);
+    expect(chatActivity.textContent).toBe('');
+    act(publishFrame);
+    expect(region.querySelectorAll('.room-chat-log li')).toHaveLength(2);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    const chat = chatActivity.firstChild;
+    const reaction = reactionActivity.firstChild;
+    expect(chatActivity.textContent).toBe('New chat activity.');
+    expect(reactionActivity.textContent).toBe('New reaction.');
+    await act(() => timers.advance(1100));
+    act(() => {
+      channel.receive(peerMessage('CHAT', { ...fromGuest, text: 'Third' }, 5));
+      channel.receive(peerMessage('REACTION', { ...fromGuest, reaction: 'surprise' }, 6));
+    });
+    expect(raf).toHaveBeenCalledTimes(2);
+    act(publishFrame);
+    act(() => {
+      vi.advanceTimersByTime(950);
+    });
+    expect(chatActivity.firstChild).toBe(chat);
+    expect(reactionActivity.firstChild).toBe(reaction);
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(chatActivity.firstChild).not.toBe(chat);
+    expect(reactionActivity.firstChild).not.toBe(reaction);
+    act(() => {
+      socket().deliver({
+        type: 'ROOM_PARTICIPANT_LEFT',
+        payload: { participantId: GUEST_ID, reason: 'LEFT' },
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(1100);
+    });
+    expect(chatActivity.firstChild).not.toBe(chat);
+    expect(reactionActivity.firstChild).not.toBe(reaction);
+    expect(chatActivity.textContent).toBe('');
+    expect(reactionActivity.textContent).toBe('');
+    expect(region.querySelectorAll('.room-chat-log li')).toHaveLength(0);
+    expect(controller.getSocialView().reactions).toHaveLength(0);
+  });
+
+  it('owns one social React subscription and releases it on room shutdown', async () => {
+    const harness = setup();
+    const { controller } = harness;
+    const subscribe = controller.social.subscribe;
+    let active = 0;
+    let peak = 0;
+    const spy = vi.spyOn(controller.social, 'subscribe').mockImplementation((listener) => {
+      active += 1;
+      peak = Math.max(peak, active);
+      const unsubscribe = subscribe(listener);
+      return () => {
+        active -= 1;
+        unsubscribe();
+      };
+    });
+    await createdRoom(harness);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(active).toBe(1);
+    act(() => {
+      controller.shutdown();
+    });
+    expect(peak).toBe(1);
+    expect(active).toBe(0);
   });
 });

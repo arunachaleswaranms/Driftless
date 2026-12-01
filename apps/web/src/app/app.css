@@ -456,6 +456,10 @@ main:focus {
   gap: var(--space-2);
 }
 
+.room-diagnostics dd {
+  overflow-wrap: anywhere;
+}
+
 .room-diagnostics summary {
   cursor: pointer;
   font-weight: 600;
@@ -464,5 +468,104 @@ main:focus {
 @media (prefers-reduced-motion: no-preference) {
   .skip-link {
     transition: transform 0.15s ease-out;
+  }
+}
+
+.room-social {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.5rem;
+}
+
+.room-social > button {
+  justify-self: start;
+}
+
+.room-chat-log {
+  min-inline-size: 0;
+  max-block-size: min(16rem, 42vh);
+  padding: 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  overflow: auto;
+  overflow-anchor: none;
+}
+
+.room-chat-log ol,
+.room-reaction-activity {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.room-chat-log li {
+  padding-block: 0.35rem;
+}
+
+.room-chat-author {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.room-chat-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.room-chat-input {
+  inline-size: 100%;
+  resize: vertical;
+  scroll-margin-block: 1rem;
+}
+
+.room [aria-disabled='true'] {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.room [hidden] {
+  display: none;
+}
+
+.room .button,
+.room-diagnostics summary {
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+
+.room-diagnostics summary {
+  align-content: center;
+}
+
+.room-reaction-activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-block-size: 1.9rem;
+}
+
+.room-reaction-activity li {
+  font-size: 1.3rem;
+  animation: room-reaction-in 140ms ease-out;
+}
+
+@keyframes room-reaction-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.2rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .room-reaction-activity li {
+    animation: none;
   }
 }
