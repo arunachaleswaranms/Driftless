@@ -71,7 +71,11 @@ Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software
 
 ### Phase 4D.1 qualification readiness
 
-**PHASE 4D.1 — CLOSED / INDEPENDENT QUALIFICATION INSTRUMENTATION READINESS REVIEW PASS.** The 1 December 2026 independent review accepted private instrumentation readiness on `d8a8597a3b19ccc4a06374cfbd88e70f4f62bc57`, closed **P4D1-F01 through F06** and closed **P4C-N01**. The trusted ingress readiness plan was **ACCEPTED AS PLANNING ONLY**. Trusted public ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory requirements accepted. Phases 4D.2, 4D.3, 4D.4, 5 and 6 are **NOT STARTED**. P4-QUAL-01 is **PENDING FINAL INTEGRATED QUALIFICATION**. P4-PHY-01 through P4-PHY-04 are **NOT EXECUTED / GAP**. P4-PHY-05 is **NOT EXECUTED / OPTIONAL**. [Independent approval](docs/evidence/phase4d/2026-12-01-independent-instrumentation-approval.md) · [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
+**PHASE 4D.1 — CLOSED / INDEPENDENT QUALIFICATION INSTRUMENTATION READINESS REVIEW PASS.** The 1 December 2026 independent review accepted private instrumentation readiness on `d8a8597a3b19ccc4a06374cfbd88e70f4f62bc57`, closed **P4D1-F01 through F06** and closed **P4C-N01**. The trusted ingress readiness plan was **ACCEPTED AS PLANNING ONLY**. Trusted public ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory requirements accepted. Phases 4D.3, 4D.4, 5 and 6 are **NOT STARTED**. P4-QUAL-01 is **PENDING FINAL INTEGRATED QUALIFICATION**. P4-PHY-01 through P4-PHY-04 are **NOT EXECUTED / GAP**. P4-PHY-05 is **NOT EXECUTED / OPTIONAL**. [Independent approval](docs/evidence/phase4d/2026-12-01-independent-instrumentation-approval.md) · [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
+
+### Phase 4D.2A trusted edge candidate
+
+Phase 4D.2A implements the dedicated TLS edge and the authorized ws 8.23.0 remediation. AC-4D2A-001 preserves the exact serialized 8,192-byte edge limits and the approved origin parser. The targeted recovery verified real sandboxed Chromium across direct-loopback and trusted Unix TLS ingress, with private deadline, resource, backpressure and lifecycle evidence. Local dispositions P4D2A-F01 through F05 await independent review. Exact publication is recorded separately against the live candidate. Phase 4D.2B is pending independent infrastructure security review. Phase 4D.2C, 4D.2D, 4D.3, 4D.4, 5 and 6 are unstarted. The accepted count remains 42 of 47 and public ingress remains **NOT PROVISIONED / NOT VERIFIED**. [Targeted recovery](docs/evidence/phase4d/2026-12-02-trusted-edge-targeted-recovery.md) · [Implementation](docs/PHASE4D_TRUSTED_EDGE_IMPLEMENTATION.md) · [Operator runbook](docs/PHASE4D_TRUSTED_INGRESS_RUNBOOK.md)
 
 ### Recorded software baseline
 
@@ -583,7 +587,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently verify the Phase 4D.1 documentation-only closure commit. After successful verification and separate authorization, proceed to Phase 4D.2 trusted ingress implementation and private security verification. Public provisioning and deployment require explicit operator authorization.
+Independently review the exact Phase 4D.2A trusted edge candidate and its private security evidence at the Phase 4D.2B checkpoint. Public provisioning and deployment require separate explicit operator authorization.
 
 ## Decisions That Must Not Be Accidentally Reverted
 

@@ -1,0 +1,15 @@
+{
+  "mode": "public",
+  "bind": "203.0.113.10",
+  "port": 443,
+  "origin": "https://driftless.example.org",
+  "certificate": "/etc/driftless/tls/fullchain.pem",
+  "key": "/etc/driftless/tls/edge-key.pem",
+  "distribution": "/opt/driftless/current/apps/web/dist",
+  "manifest": "/opt/driftless/current/web-sha256.json",
+  "socketPath": "/run/driftless/signaling.sock",
+  "serviceUid": 20401,
+  "edgeUid": 20402,
+  "edgeGid": 20402,
+  "socketGid": 20401
+}

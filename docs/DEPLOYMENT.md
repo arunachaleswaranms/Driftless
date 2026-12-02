@@ -6,6 +6,8 @@ This document describes the Phase 4A signaling deployment contract. Public deplo
 
 Public signaling uses the trusted Unix ingress boundary. Plain browser WebSockets are limited to direct-loopback development.
 
+The Phase 4D.2A [edge implementation record](PHASE4D_TRUSTED_EDGE_IMPLEMENTATION.md) and [operator runbook](PHASE4D_TRUSTED_INGRESS_RUNBOOK.md) describe the dedicated TLS listener and its private verification boundary.
+
 ## Topology
 
 ```text

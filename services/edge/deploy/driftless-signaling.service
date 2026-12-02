@@ -1,0 +1,23 @@
+[Unit]
+Description=Driftless trusted Unix signaling origin
+
+[Service]
+Type=exec
+User=driftless-signaling
+Group=driftless-socket
+RuntimeDirectory=driftless
+RuntimeDirectoryMode=0710
+UMask=0077
+WorkingDirectory=/opt/driftless/current
+EnvironmentFile=/etc/driftless/signaling.env
+ExecStart=/usr/bin/node /opt/driftless/current/services/signaling/dist/main.js
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/driftless
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=5s
