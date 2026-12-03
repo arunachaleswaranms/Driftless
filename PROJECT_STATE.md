@@ -73,9 +73,9 @@ Independent re-review closed **P4C-F01** and accepted all nine Phase 4C software
 
 **PHASE 4D.1 — CLOSED / INDEPENDENT QUALIFICATION INSTRUMENTATION READINESS REVIEW PASS.** The 1 December 2026 independent review accepted private instrumentation readiness on `d8a8597a3b19ccc4a06374cfbd88e70f4f62bc57`, closed **P4D1-F01 through F06** and closed **P4C-N01**. The trusted ingress readiness plan was **ACCEPTED AS PLANNING ONLY**. Trusted public ingress remains **NOT PROVISIONED / NOT VERIFIED**. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory requirements accepted. Phases 4D.3, 4D.4, 5 and 6 are **NOT STARTED**. P4-QUAL-01 is **PENDING FINAL INTEGRATED QUALIFICATION**. P4-PHY-01 through P4-PHY-04 are **NOT EXECUTED / GAP**. P4-PHY-05 is **NOT EXECUTED / OPTIONAL**. [Independent approval](docs/evidence/phase4d/2026-12-01-independent-instrumentation-approval.md) · [Qualification readiness](docs/PHASE4D_QUALIFICATION_READINESS.md) · [Final hardening evidence](docs/evidence/phase4d/2026-12-01-final-instrumentation-hardening.md)
 
-### Phase 4D.2A trusted edge candidate
+### Phase 4D.2A–B trusted ingress approval
 
-Phase 4D.2A implements the dedicated TLS edge and the authorized ws 8.23.0 remediation. AC-4D2A-001 preserves the exact serialized 8,192-byte edge limits and the approved origin parser. The targeted recovery verified real sandboxed Chromium across direct-loopback and trusted Unix TLS ingress, with private deadline, resource, backpressure and lifecycle evidence. Local dispositions P4D2A-F01 through F05 await independent review. Exact publication is recorded separately against the live candidate. Phase 4D.2B is pending independent infrastructure security review. Phase 4D.2C, 4D.2D, 4D.3, 4D.4, 5 and 6 are unstarted. The accepted count remains 42 of 47 and public ingress remains **NOT PROVISIONED / NOT VERIFIED**. [Targeted recovery](docs/evidence/phase4d/2026-12-02-trusted-edge-targeted-recovery.md) · [Implementation](docs/PHASE4D_TRUSTED_EDGE_IMPLEMENTATION.md) · [Operator runbook](docs/PHASE4D_TRUSTED_INGRESS_RUNBOOK.md)
+**PHASE 4D.2A — PRIVATE IMPLEMENTATION AND VERIFICATION ACCEPTED.** **PHASE 4D.2B — INDEPENDENT INFRASTRUCTURE SECURITY REVIEW PASS.** The 2 December 2026 review accepted candidate `544496e584180188fdbc1bfc21ae0ce05d2ec43a`, closed P4D2A-F01 through F05 and verified publication, completing the 42-item private readiness checklist. P4D2A-N01 is **NON-BLOCKING / DEFERRED DEVELOPMENT DEPENDENCY DEBT** for GHSA-c859-jr93-m5j4, alongside the previously accepted GHSA-g3hv-75wg-m249. Phase 4 remains **IN PROGRESS** at 42 of 47 mandatory frozen requirements accepted (4A 18/18, 4B 15/15, 4C 9/9). Phase 4D.1 remains closed. Phases 4D.2C, 4D.2D, 4D.3, 4D.4, 5 and 6 are **NOT STARTED**. Public ingress remains **NOT PROVISIONED / NOT VERIFIED**. [Independent approval](docs/evidence/phase4d/2026-12-02-independent-trusted-edge-approval.md) · [Implementation](docs/PHASE4D_TRUSTED_EDGE_IMPLEMENTATION.md) · [Operator runbook](docs/PHASE4D_TRUSTED_INGRESS_RUNBOOK.md)
 
 ### Recorded software baseline
 
@@ -467,7 +467,7 @@ Exact automated evidence is in [PHASE3B_IMPLEMENTATION.md](docs/PHASE3B_IMPLEMEN
 
 ## Remaining Work
 
-- Phase 4D.1 private instrumentation readiness is independently accepted. Independent GitHub verification of this documentation-only closure commit is the next gate.
+- Phase 4D.2A–B private trusted ingress is independently accepted. The next gate is independent verification of the documentation closure commit.
 - Later checkpoints require separate authorization, an exact integrated candidate, trusted public TLS ingress, verified deployed source attribution, deployment-specific Unix socket isolation and ACL evidence, and authorized USB ADB/CDP instrumentation. See the [remaining qualification gates](docs/PHASE4D_QUALIFICATION_READINESS.md#remaining-gates-and-independent-review).
 - Media transfer and Progressive Watch production implementation remain not started.
 
@@ -587,7 +587,7 @@ These questions must be resolved by evidence, not by assumptions or undocumented
 
 ## Next Exact Step
 
-Independently review the exact Phase 4D.2A trusted edge candidate and its private security evidence at the Phase 4D.2B checkpoint. Public provisioning and deployment require separate explicit operator authorization.
+Independently verify the Phase 4D.2A–B documentation closure commit. Then obtain explicit operator decisions and separate authorization for Phase 4D.2C public infrastructure provisioning and deployment preparation.
 
 ## Decisions That Must Not Be Accidentally Reverted
 

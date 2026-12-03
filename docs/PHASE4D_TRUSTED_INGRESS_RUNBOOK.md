@@ -38,6 +38,12 @@ and disposable certificate are fixtures for same-host verification.
    to the key. Grant read-only release access. Use the bind capability in
    the template only where the chosen privileged port requires it.
 
+### Production dependency inventory
+
+P4D2A-N01 records GHSA-c859-jr93-m5j4 as additional non-blocking development dependency debt alongside the previously accepted GHSA-g3hv-75wg-m249. Locked minimatch 10.2.6 remains in the development graph pending compatible upstream resolution and production-artifact isolation verification. [Independent disposition](evidence/phase4d/2026-12-02-independent-trusted-edge-approval.md#p4d2a-n01--additional-moderate-development-advisory) · [Additional advisory](https://github.com/advisories/GHSA-c859-jr93-m5j4)
+
+For the paired release, prepare a production-only runtime installation or an equivalently verified minimal runtime bundle. Record the exact production dependency inventory with package names and versions. Verify that development-only lint tooling and vulnerable minimatch are absent from the deployed runtime package set. Run a fresh production audit and retain its results with the inventory. Reassess both moderate advisories before final release qualification. These are future release preparation checks under the applicable operator authorization.
+
 ## Start and verify
 
 Use the [example configurations and service units](../services/edge/deploy/).

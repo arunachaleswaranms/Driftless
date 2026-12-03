@@ -112,15 +112,6 @@ burst and eight per second. A blocked writer drops records until drain.
 
 ## Independent review
 
-The targeted recovery verified the route-dependent Chromium ICE failure in
-a disposable internal Linux network. Bundled Chromium passed the native
-control and direct-loopback and trusted Unix TLS edge comparisons using the
-same executed application. The private gate covers actual source grouping,
-UID/GID and ACL isolation, deadlines, framing, backpressure, resource
-ownership, shared-source resume and deployment preparation. P4D2A-F01
-through F05 await independent review. The publication check requires the
-exact candidate and live GitHub tree. Public ingress remains unprovisioned
-and unverified. Final integrated and physical qualification remain pending.
-[Targeted recovery and readiness inventory](evidence/phase4d/2026-12-02-trusted-edge-targeted-recovery.md) ·
-[Original private verification](evidence/phase4d/2026-12-02-trusted-edge-private-verification.md) ·
-[Edge tests](../services/edge/README.md) · [Operator runbook](PHASE4D_TRUSTED_INGRESS_RUNBOOK.md)
+The 2 December 2026 independent infrastructure security review accepted private implementation and verification at `544496e584180188fdbc1bfc21ae0ce05d2ec43a`. Phase 4D.2A is accepted and Phase 4D.2B passed independent review. P4D2A-F01 through F05 are **CLOSED**. Independent verification of the exact live commit and complete trees closed publication item 41 and completed the 42-item private readiness checklist.
+
+P4D2A-N01 records the additional moderate development advisory GHSA-c859-jr93-m5j4 as non-blocking deferred debt pending compatible upstream resolution and production-artifact isolation verification. The nine moderate development entries cover that advisory and the previously accepted GHSA-g3hv-75wg-m249. Public ingress remains unprovisioned and unverified. Final integrated and physical qualification remain pending. [Independent approval](evidence/phase4d/2026-12-02-independent-trusted-edge-approval.md) · [Targeted recovery and readiness inventory](evidence/phase4d/2026-12-02-trusted-edge-targeted-recovery.md) · [Original private verification](evidence/phase4d/2026-12-02-trusted-edge-private-verification.md) · [Edge tests](../services/edge/README.md) · [Operator runbook](PHASE4D_TRUSTED_INGRESS_RUNBOOK.md)
